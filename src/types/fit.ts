@@ -1,0 +1,191 @@
+export type FitPreference = 'slim' | 'regular' | 'oversized';
+
+export type FabricProfile =
+  | 'non-stretch'
+  | 'slight-stretch'
+  | 'heavy-cotton'
+  | 'linen-shrink';
+
+export type FabricOverride = 'standard' | 'stretchy' | 'linen';
+
+export type GarmentCategory = 'tshirt' | 'shirt';
+
+export type SleeveStyle = 'half-sleeve' | 'full-sleeve';
+
+export type TorsoBuild = 'Lean' | 'Athletic' | 'Broad' | 'Fuller';
+
+export type MeasurementUnit = 'cm' | 'in';
+
+export type SizeLabel = 'XS' | 'S' | 'M' | 'L' | 'XL' | 'XXL';
+
+export type HemLandingClass =
+  | 'Cropped / Above Belt'
+  | 'Clean Belt-Line'
+  | 'Standard Mid-Fly'
+  | 'Extended Low-Hip'
+  | 'Long / Tunic Length';
+
+export type SizeStatusTag =
+  | 'Best Pick'
+  | 'Alt Look'
+  | 'Snug'
+  | 'Too Small'
+  | 'Too Huge';
+
+export type DrapeVisualTag =
+  | 'BOXY DRAPE'
+  | 'RELAXED ROOM'
+  | 'FITTED CLOSE'
+  | 'PHYSICALLY TIGHT · RIDES UP';
+
+export type FitStatusTone = 'ideal' | 'warning' | 'critical';
+
+export type GarmentGuideField = 'chest' | 'shoulder' | 'length' | 'sleeve';
+export type BodyGuideField = 'chest' | 'shoulder' | 'arm' | 'torso';
+
+export interface SizeSpec {
+  size: SizeLabel;
+  /** Garment full chest circumference in cm (flat-lay half-chest * 2) */
+  chest_cm: number;
+  /** Seam-to-seam shoulder width in cm */
+  shoulder_cm: number;
+  /** Outer sleeve length from shoulder seam to cuff/hem in cm */
+  sleeve_cm: number;
+  /** High-point shoulder (HPS) next to collar to bottom hem length in cm */
+  length_cm: number;
+  neck_cm?: number;
+}
+
+export interface GarmentSKU {
+  id: string;
+  brand: string;
+  title: string;
+  subtitle: string;
+  category: GarmentCategory;
+  sleeve_style: SleeveStyle;
+  fabric_profile: FabricProfile;
+  default_intended_fit: FitPreference;
+  sizes: SizeSpec[];
+  /** Hidden optional metadata field */
+  gsm?: number;
+  sku_qr_url?: string;
+  store_locations?: string[];
+  stock_source?: 'static' | 'shopify' | 'pos_api' | 'ondc';
+  style_tags: string[];
+}
+
+export interface FitPassport {
+  tier: 1 | 2 | 3;
+  accuracy_pct: number;
+  height_cm: number;
+  weight_kg: number;
+  torso_build: TorsoBuild;
+  default_preference: FitPreference;
+  // Core anatomical body dimensions in cm
+  chest_cm: number;
+  shoulder_cm: number;
+  arm_length_cm: number;
+  torso_length_cm: number;
+  calibrated_from_garment_label?: string;
+  return_offset_cm?: number;
+  saved_closet_ids: string[];
+  updated_at: string;
+}
+
+export interface FitMeterReading {
+  id: 'chest' | 'shoulders' | 'length_sleeves';
+  title: string;
+  /** Normalized meter marker position from 0 (Tight/Short) to 50 (Ideal) to 100 (Loose/Long) */
+  position_pct: number;
+  short_human_label: string;
+  tone: FitStatusTone;
+}
+
+export interface AnatomicalCallout {
+  zone: 'chest' | 'shoulder' | 'sleeve' | 'length';
+  label: string;
+  metric_text: string;
+  summary: string;
+  tone: FitStatusTone;
+}
+
+export interface FitVerdict {
+  size: SizeLabel;
+  spec: SizeSpec;
+  target_preference: FitPreference;
+  /** Internal ranking score used only to sort sizes deterministically (never shown as a fake % in UI) */
+  match_score: number;
+  overall_tone: FitStatusTone;
+  verdict_headline: string;
+  verdict_subline: string;
+  /** Qualitative 1-2 word button tag: Best Pick | Alt Look | Snug | Too Small | Too Huge */
+  size_status_tag: SizeStatusTag;
+  /** Qualitative hero pill badge: IDEAL OVERSIZED FIT | ALTERNATIVE LOOK | HARD PASS */
+  qualitative_tier_badge: string;
+  /** Honest 3D drape tag: BOXY DRAPE | RELAXED ROOM | FITTED CLOSE | PHYSICALLY TIGHT · RIDES UP */
+  drape_tag: DrapeVisualTag;
+  /** True only when physical chest ease <= 1.0 cm (triggers 3D/2D stomach ride-up & pull lines) */
+  is_physically_tight_ride_up: boolean;
+  // Exact physics deltas in cm
+  effective_chest_cm: number;
+  raw_chest_ease_cm: number;
+  effective_chest_ease_cm: number;
+  target_ease_range_cm: [number, number];
+  shoulder_delta_cm: number;
+  shoulder_drop_per_side_cm: number;
+  target_shoulder_drop_per_side_range_cm: [number, number];
+  garment_reach_cm: number;
+  user_target_reach_cm: number;
+  sleeve_delta_cm: number;
+  /** For tshirt: extension past shoulder bone in cm */
+  sleeve_past_shoulder_cm: number;
+  /** For tshirt: anthropometric upper-arm length (0.186 * height_cm) */
+  upper_arm_len_est_cm: number;
+  /** For tshirt: ratio (0..1.5) of sleeve_past_shoulder_cm / upper_arm_len_est_cm */
+  upper_arm_coverage_ratio: number;
+  effective_length_cm: number;
+  target_length_mid_est_cm: number;
+  target_length_range_est_cm: [number, number];
+  length_ratio_to_height: number;
+  length_delta_cm: number;
+  hem_landing: HemLandingClass;
+  /** Rendered hem landing (reflects stomach ride-up when is_physically_tight_ride_up is true) */
+  rendered_hem_landing: string;
+  meters: [FitMeterReading, FitMeterReading, FitMeterReading];
+  callouts: AnatomicalCallout[];
+}
+
+export interface GarmentFitAnalysis {
+  recommended_size: SizeLabel;
+  recommended_verdict: FitVerdict;
+  ranked_verdicts: FitVerdict[];
+  verdicts_by_size: Record<SizeLabel, FitVerdict>;
+}
+
+export interface ClothDesignLook {
+  id: 'black' | 'forest' | 'espresso';
+  label: 'Black' | 'Forest' | 'Espresso';
+  baseColorHex: string;
+  seamColorHex: string;
+}
+
+export const FABRIC_SWATCH_PRESETS: ClothDesignLook[] = [
+  {
+    id: 'forest',
+    label: 'Forest',
+    baseColorHex: '#2F4234',
+    seamColorHex: '#9A7B56',
+  },
+  {
+    id: 'black',
+    label: 'Black',
+    baseColorHex: '#1C1C1B',
+    seamColorHex: '#8C6248',
+  },
+  {
+    id: 'espresso',
+    label: 'Espresso',
+    baseColorHex: '#4B362A',
+    seamColorHex: '#A68364',
+  },
+];

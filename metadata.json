@@ -1,0 +1,6 @@
+{
+  "name": "DRAPE — Fit Passport & Garment Fit Physics",
+  "description": "Editorial fashion Fit Passport and deterministic garment fit physics engine tailored for Indian D2C apparel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
