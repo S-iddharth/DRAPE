@@ -6,7 +6,6 @@ import {
   ClothDesignLook,
   FABRIC_SWATCH_PRESETS,
   FitPassport,
-  FitStatusTone,
   FitVerdict,
   GarmentSKU,
 } from '../types/fit';
@@ -24,12 +23,6 @@ interface Drape3DViewerProps {
 
 type CameraPreset = 'front' | 'side' | 'shoulder' | 'back';
 
-const TONE_HEX: Record<FitStatusTone, string> = {
-  ideal: '#166534',
-  warning: '#B45309',
-  critical: '#B91C1C',
-};
-
 interface LoftSlice {
   y: number;
   rx: number;
@@ -38,7 +31,7 @@ interface LoftSlice {
 }
 
 /**
- * Builds an elliptical lofted BufferGeometry from cross-section slices.
+ * Builds an elliptical lofted BufferGeometry from vertical cross-section slices.
  */
 function buildEllipticalLoftGeometry(
   slices: LoftSlice[],
@@ -115,8 +108,97 @@ function buildEllipticalLoftGeometry(
   return geometry;
 }
 
+interface OrientedCrossSection {
+  center: THREE.Vector3;
+  upVec: THREE.Vector3;
+  frontVec: THREE.Vector3;
+  rUp: number;
+  rDown: number;
+  rFrontBack: number;
+}
+
 /**
- * Generates a tapered limb/sleeve cylinder along a 3D start -> end segment.
+ * Evaluates a point on an oriented elliptical cross-section with asymmetric
+ * upper (shoulder roll) vs. lower (gravity underarm hang) radii.
+ */
+function sampleOrientedCrossSectionPoint(
+  section: OrientedCrossSection,
+  theta: number,
+  radialPad = 0
+): THREE.Vector3 {
+  const sinT = Math.sin(theta);
+  const cosT = Math.cos(theta);
+  const rVert = (sinT >= 0 ? section.rUp : section.rDown) + radialPad;
+  const rDepth = section.rFrontBack + radialPad;
+
+  return section.center
+    .clone()
+    .addScaledVector(section.upVec, sinT * rVert)
+    .addScaledVector(section.frontVec, cosT * rDepth);
+}
+
+/**
+ * Builds a smooth, continuous contoured shoulder-slope-to-sleeve lofted geometry
+ * from an array of oriented 3D cross-sections (eliminating chunky sphere shoulder-pad domes).
+ */
+function buildOrientedSectionLoftGeometry(
+  sections: OrientedCrossSection[],
+  radialSegments = 36,
+  capStart = true
+): THREE.BufferGeometry {
+  const ringCount = sections.length;
+  const stride = radialSegments + 1;
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i < ringCount; i++) {
+    const sec = sections[i];
+    const v = i / Math.max(1, ringCount - 1);
+    for (let j = 0; j <= radialSegments; j++) {
+      const u = j / radialSegments;
+      const theta = u * Math.PI * 2;
+      const pt = sampleOrientedCrossSectionPoint(sec, theta, 0);
+      positions.push(pt.x, pt.y, pt.z);
+      uvs.push(u * 1.5, v * 1.5);
+    }
+  }
+
+  for (let i = 0; i < ringCount - 1; i++) {
+    for (let j = 0; j < radialSegments; j++) {
+      const a = i * stride + j;
+      const b = (i + 1) * stride + j;
+      const c = (i + 1) * stride + (j + 1);
+      const d = i * stride + (j + 1);
+
+      indices.push(a, b, d);
+      indices.push(b, c, d);
+    }
+  }
+
+  if (capStart && sections.length > 0) {
+    const startSec = sections[0];
+    const centerIdx = positions.length / 3;
+    positions.push(startSec.center.x, startSec.center.y, startSec.center.z);
+    uvs.push(0.5, 0);
+    for (let j = 0; j < radialSegments; j++) {
+      indices.push(centerIdx, j + 1, j);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute(positions, 3)
+  );
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Generates a tapered limb cylinder along a 3D start -> end segment.
  */
 function buildLimbTubeGeometry(
   start: THREE.Vector3,
@@ -285,7 +367,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     scene.environment = envMap;
     pmremGenerator.dispose();
 
-    // Warm Atelier Three-Point Lighting (tuned so #DDD5C9 clay arms and abdomen read with rich warm shading, never washed-out white)
+    // Warm Atelier Three-Point Lighting
     const hemiLight = new THREE.HemisphereLight('#FFF8EE', '#C8BCA8', 0.55);
     scene.add(hemiLight);
 
@@ -301,10 +383,10 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     rimLight.position.set(0, 45, -70);
     scene.add(rimLight);
 
-    // Subtle Atelier Pedestal Base Ring
+    // Subtle Atelier Pedestal Base Ring (positioned with comfortable bottom breathing room)
     const floorGroup = new THREE.Group();
-    floorGroup.position.set(0, -45, 0);
-    const discGeom = new THREE.RingGeometry(13.5, 14.0, 48);
+    floorGroup.position.set(0, -39, 0);
+    const discGeom = new THREE.RingGeometry(11.8, 12.4, 48);
     discGeom.rotateX(-Math.PI / 2);
     const discMat = new THREE.MeshBasicMaterial({
       color: '#CFC7BA',
@@ -313,18 +395,17 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     floorGroup.add(new THREE.Mesh(discGeom, discMat));
     scene.add(floorGroup);
 
-    // Camera framed to show full upper-to-lower mannequin (neck down to pelvis/upper thigh)
     const camera = new THREE.PerspectiveCamera(35, width / height, 2, 600);
-    camera.position.set(0, 0, 178);
+    camera.position.set(0, -3.5, 168);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = false;
     controls.enablePan = false;
-    controls.minDistance = 85;
+    controls.minDistance = 75;
     controls.maxDistance = 250;
     controls.minPolarAngle = Math.PI * 0.16;
     controls.maxPolarAngle = Math.PI * 0.84;
-    controls.target.set(0, -4, 0);
+    controls.target.set(0, -3.5, 0);
     controls.update();
 
     const dynamicGroup = new THREE.Group();
@@ -382,17 +463,18 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
 
     const setCameraView = (preset: CameraPreset) => {
       if (preset === 'front') {
-        camera.position.set(0, 0, 178);
-        controls.target.set(0, -4, 0);
+        camera.position.set(0, -3.5, 168);
+        controls.target.set(0, -3.5, 0);
       } else if (preset === 'side') {
-        camera.position.set(162, 0, 36);
-        controls.target.set(0, -4, 0);
+        camera.position.set(158, -3.5, 34);
+        controls.target.set(0, -3.5, 0);
       } else if (preset === 'shoulder') {
-        camera.position.set(44, 24, 92);
-        controls.target.set(14, 15, 0);
+        // Framed squarely on the shoulder slope, shoulder-bone dot, and sleeve drape
+        camera.position.set(34, 18, 78);
+        controls.target.set(15, 13, 0);
       } else if (preset === 'back') {
-        camera.position.set(0, 0, -178);
-        controls.target.set(0, -4, 0);
+        camera.position.set(0, -3.5, -168);
+        controls.target.set(0, -3.5, 0);
       }
       controls.update();
       requestRender();
@@ -452,7 +534,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     };
   }, [onWebGLFallback]);
 
-  // 2. Rebuild Parametric Mannequin (Neck to Upper Thigh) & Garment Shell on size/swatch/layer updates
+  // 2. Rebuild Parametric Mannequin & Continuous Shoulder-Roll Garment Shell on size/swatch/layer updates
   useEffect(() => {
     const handles = sceneHandlesRef.current;
     if (!handles) return;
@@ -480,19 +562,16 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       dynamicGroup.remove(child);
     }
 
-    // --- ANATOMICAL SCALE (1 unit = 0.68 cm so neck-to-upper-thigh fits studio frame cleanly) ---
+    // --- ANATOMICAL SCALE (1 unit = 0.68 cm) ---
     const S = 0.68;
 
-    // Locked strictly to user's real FitPassport body dimensions
     const uChestCirc = passport.chest_cm * S;
     const uShoulderW = passport.shoulder_cm * S;
     const uTorsoLen = passport.torso_length_cm * S;
     const uArmLen = passport.arm_length_cm * S;
 
-    // Garment SizeSpec dimensions
     const spec = verdict.spec;
-    const gChestCirc = spec.chest_cm * S;
-    const gShoulderW = spec.shoulder_cm * S;
+    const shoulderDropPerSideCm = verdict.shoulder_drop_per_side_cm;
 
     // Vertical anatomical datums on the mannequin
     const neckBaseY = 26.5;
@@ -502,12 +581,11 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     const ribcageLevelY = 4.0;
     const waistLevelY = -3.0;
     const lowerAbdomenY = neckBaseY - uTorsoLen * 0.85;
-    const beltLevelY = neckBaseY - uTorsoLen; // Natural trouser belt line
-    // Extend ~18 cm below the belt line through pelvis/hips down to upper thighs!
+    const beltLevelY = neckBaseY - uTorsoLen;
     const hipFullestY = beltLevelY - 7.5 * S;
     const pelvisThighBaseY = beltLevelY - 18.0 * S;
 
-    // Mannequin elliptical semi-axes (rx = lateral half-width, rz = anterior-posterior half-depth)
+    // Mannequin elliptical semi-axes
     const uChestR = uChestCirc / (2 * Math.PI);
     const uChestRx = uChestR * 1.15;
     const uChestRz = uChestR * 0.85;
@@ -529,8 +607,8 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     const neckRx = Math.max(4.0, uChestRx * 0.34);
     const neckRz = Math.max(3.6, uChestRz * 0.37);
 
-    // Relaxed anatomical arm angle
-    const armAngle = 0.23; // ~13.2 degrees outward
+    // Natural anatomical arm angle (~24 degrees outward matching 2D Blueprint for crisp armpit scye separation)
+    const armAngle = 0.42;
     const sinA = Math.sin(armAngle);
     const cosA = Math.cos(armAngle);
 
@@ -541,29 +619,39 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     const armElbowR = armTopR * 0.82;
     const armWristR = Math.max(1.9, armTopR * 0.62);
 
+    const leftShoulderJoint = new THREE.Vector3(
+      leftShoulderBone.x + 0.15,
+      leftShoulderBone.y - 1.15,
+      0
+    );
+    const rightShoulderJoint = new THREE.Vector3(
+      rightShoulderBone.x - 0.15,
+      rightShoulderBone.y - 1.15,
+      0
+    );
+
     const leftElbowPos = new THREE.Vector3(
-      -uHalfShoulder - sinA * (uArmLen * 0.52),
-      uShoulderY - cosA * (uArmLen * 0.52),
+      leftShoulderJoint.x - sinA * (uArmLen * 0.52),
+      leftShoulderJoint.y - cosA * (uArmLen * 0.52),
       0.3
     );
     const rightElbowPos = new THREE.Vector3(
-      uHalfShoulder + sinA * (uArmLen * 0.52),
-      uShoulderY - cosA * (uArmLen * 0.52),
+      rightShoulderJoint.x + sinA * (uArmLen * 0.52),
+      rightShoulderJoint.y - cosA * (uArmLen * 0.52),
       0.3
     );
 
     const leftWristPos = new THREE.Vector3(
-      -uHalfShoulder - sinA * uArmLen,
-      uShoulderY - cosA * uArmLen,
+      leftShoulderJoint.x - sinA * uArmLen,
+      leftShoulderJoint.y - cosA * uArmLen,
       0.9
     );
     const rightWristPos = new THREE.Vector3(
-      uHalfShoulder + sinA * uArmLen,
-      uShoulderY - cosA * uArmLen,
+      rightShoulderJoint.x + sinA * uArmLen,
+      rightShoulderJoint.y - cosA * uArmLen,
       0.9
     );
 
-    //Helper to get mannequin torso rx/rz at any vertical height y
     const getMannequinRadiusAtY = (y: number): { rx: number; rz: number } => {
       if (y >= uShoulderY) {
         const t = Math.min(
@@ -615,7 +703,6 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     if (showMannequin) {
       const mannequinGroup = new THREE.Group();
 
-      // Rich matte warm clay finish (#DDD5C9 perceived under studio lighting) with low envMapIntensity so arms and stomach never wash out to white
       const clayMaterial = new THREE.MeshStandardMaterial({
         color: '#C7B6A1',
         roughness: 0.92,
@@ -635,7 +722,6 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
         metalness: 0.1,
       });
 
-      // Continuous anatomical torso from upper thighs/pelvis -> belt -> lower abdomen -> waist -> chest -> shoulders -> neck
       const torsoSlices: LoftSlice[] = [
         {
           y: pelvisThighBaseY,
@@ -681,26 +767,26 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
         },
         {
           y: armpitLevelY,
-          rx: Math.max(uChestRx * 1.01, uHalfShoulder - 1.6),
-          rz: uChestRz * 0.94,
+          rx: Math.max(uChestRx * 0.99, uHalfShoulder - 1.5),
+          rz: uChestRz * 0.92,
           zOffset: 0.45,
         },
         {
-          y: uShoulderY - 1.0,
-          rx: Math.max(uChestRx * 0.96, uHalfShoulder - 0.8),
-          rz: uChestRz * 0.84,
+          y: uShoulderY - 1.2,
+          rx: Math.max(uChestRx * 0.92, uHalfShoulder - 1.35),
+          rz: uChestRz * 0.8,
           zOffset: 0.1,
         },
         {
-          y: uShoulderY + 0.2,
-          rx: uHalfShoulder * 0.85,
-          rz: uChestRz * 0.76,
+          y: uShoulderY,
+          rx: uHalfShoulder * 0.76,
+          rz: uChestRz * 0.7,
           zOffset: 0,
         },
         {
           y: neckBaseY - 1.2,
-          rx: neckRx * 1.32,
-          rz: neckRz * 1.18,
+          rx: neckRx * 1.3,
+          rz: neckRz * 1.16,
           zOffset: 0,
         },
         { y: neckBaseY, rx: neckRx, rz: neckRz, zOffset: 0 },
@@ -720,7 +806,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       );
       mannequinGroup.add(new THREE.Mesh(torsoGeom, clayMaterial));
 
-      // Distinct Dark Belt-Line Ring (#3A3530) permanently sculpted around the mannequin's belt line
+      // Dark Belt-Line Ring (#3A3530)
       const beltRingSlices: LoftSlice[] = [
         {
           y: beltLevelY - 0.65,
@@ -735,13 +821,12 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
           zOffset: 0.25,
         },
       ];
-      const beltBandGeom = buildEllipticalLoftGeometry(
-        beltRingSlices,
-        52,
-        false,
-        false
+      mannequinGroup.add(
+        new THREE.Mesh(
+          buildEllipticalLoftGeometry(beltRingSlices, 52, false, false),
+          darkBeltMaterial
+        )
       );
-      mannequinGroup.add(new THREE.Mesh(beltBandGeom, darkBeltMaterial));
 
       // Wooden Neck Finial Cap & Lower Pedestal Post
       const neckCapGeom = new THREE.CylinderGeometry(
@@ -753,51 +838,47 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       neckCapGeom.translate(0, neckBaseY + 5.4, 0);
       mannequinGroup.add(new THREE.Mesh(neckCapGeom, accentWoodMaterial));
 
-      const standHeight = Math.max(4, pelvisThighBaseY + 45);
+      const standBaseY = -39;
+      const standHeight = Math.max(4, pelvisThighBaseY - standBaseY);
       const standPostGeom = new THREE.CylinderGeometry(
         1.8,
         2.2,
         standHeight,
         24
       );
-      standPostGeom.translate(0, (pelvisThighBaseY - 45) / 2, -0.1);
+      standPostGeom.translate(0, (pelvisThighBaseY + standBaseY) / 2, -0.1);
       mannequinGroup.add(new THREE.Mesh(standPostGeom, accentWoodMaterial));
 
-      // Sculpted Deltoid Shoulders + Two-Segment Anatomical Clay Arms (Shoulder -> Elbow -> Wrist)
-      const leftShoulderCenter = new THREE.Vector3(
-        leftShoulderBone.x + 0.7,
-        leftShoulderBone.y - 0.9,
-        0
-      );
-      const rightShoulderCenter = new THREE.Vector3(
-        rightShoulderBone.x - 0.7,
-        rightShoulderBone.y - 0.9,
-        0
-      );
+      const standPlinthGeom = new THREE.CylinderGeometry(7.2, 8.0, 1.1, 36);
+      standPlinthGeom.translate(0, standBaseY + 0.55, -0.1);
+      mannequinGroup.add(new THREE.Mesh(standPlinthGeom, accentWoodMaterial));
 
-      const deltoidCapGeomL = new THREE.SphereGeometry(armTopR * 0.92, 24, 18);
+      // Subtle anatomical deltoid joint inside the clay arm (tucked cleanly inside garment crown)
+      const deltoidCapGeomL = new THREE.SphereGeometry(armTopR * 0.78, 20, 16);
+      deltoidCapGeomL.scale(0.88, 0.62, 0.88);
       deltoidCapGeomL.translate(
-        leftShoulderCenter.x,
-        leftShoulderCenter.y,
-        leftShoulderCenter.z
+        leftShoulderJoint.x,
+        leftShoulderJoint.y - 0.35,
+        leftShoulderJoint.z
       );
       mannequinGroup.add(new THREE.Mesh(deltoidCapGeomL, clayMaterial));
 
-      const deltoidCapGeomR = new THREE.SphereGeometry(armTopR * 0.92, 24, 18);
+      const deltoidCapGeomR = new THREE.SphereGeometry(armTopR * 0.78, 20, 16);
+      deltoidCapGeomR.scale(0.88, 0.62, 0.88);
       deltoidCapGeomR.translate(
-        rightShoulderCenter.x,
-        rightShoulderCenter.y,
-        rightShoulderCenter.z
+        rightShoulderJoint.x,
+        rightShoulderJoint.y - 0.35,
+        rightShoulderJoint.z
       );
       mannequinGroup.add(new THREE.Mesh(deltoidCapGeomR, clayMaterial));
 
-      // Upper arm (shoulder to elbow) + Forearm (elbow to wrist) in matching warm clay
+      // Upper arm + Forearm in matching warm clay
       mannequinGroup.add(
         new THREE.Mesh(
           buildLimbTubeGeometry(
-            leftShoulderCenter,
+            leftShoulderJoint,
             leftElbowPos,
-            armTopR * 0.95,
+            armTopR * 0.9,
             armElbowR,
             28,
             false
@@ -822,9 +903,9 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       mannequinGroup.add(
         new THREE.Mesh(
           buildLimbTubeGeometry(
-            rightShoulderCenter,
+            rightShoulderJoint,
             rightElbowPos,
-            armTopR * 0.95,
+            armTopR * 0.9,
             armElbowR,
             28,
             false
@@ -850,8 +931,8 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     }
 
     // =========================================================================
-    // 2. PARAMETRIC 3D GARMENT SHELL: CONTINUOUS SHOULDER YOKE + SEAMLESS CAPS
-    //    + TRUTHFUL TIGHTNESS / RIDE-UP / AIR-GAP PHYSICS
+    // 2. PARAMETRIC 3D GARMENT SHELL: SMOOTH CONTOURED SHOULDER SLOPE (NO DOME PADS),
+    //    MIGRATING ARMHOLE SEAM & GRAVITY SLEEVE DRAPE
     // =========================================================================
     const garmentGroup = new THREE.Group();
 
@@ -864,7 +945,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       metalness: 0.02,
       side: THREE.DoubleSide,
       transparent: isXRayCloth,
-      opacity: isXRayCloth ? 0.55 : 1.0,
+      opacity: isXRayCloth ? 0.56 : 1.0,
       depthWrite: !isXRayCloth,
       emissive:
         showGuides && isTightRestrictive
@@ -873,7 +954,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       emissiveIntensity: showGuides && isTightRestrictive ? 0.14 : 0,
     });
 
-    // --- Compute Radial Clearance, Hem Height (with Ride-Up on Tight XS), and Sleeve Width ---
+    // --- Compute Radial Clearance, Hem Height (with Ride-Up on Tight XS), and Sleeve Drape ---
     let gChestRx: number;
     let gChestRz: number;
     let gRibRx: number;
@@ -887,11 +968,10 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     let sleeveCuffR: number;
     let gSleeveLen: number;
 
-    const skinTightClingScaled = 0.18 * S; // +0.15cm to +0.18cm skin-tight cling
+    const skinTightClingScaled = 0.2 * S;
 
     if (isTightRestrictive) {
-      // PHYSICALLY TIGHT / RIDE-UP MODE (chestEaseCm <= 1.0 cm, e.g., Size XS when smaller than or choking chest):
-      // 1. Clamp torso tightly around mannequin chest & waist contour (+0.15cm cling, zero boxy overhang)
+      // PHYSICALLY TIGHT / RIDE-UP MODE (chestEaseCm <= 1.0 cm)
       gChestRx = uChestRx + skinTightClingScaled;
       gChestRz = uChestRz + skinTightClingScaled;
       gRibRx = uRibRx + skinTightClingScaled;
@@ -899,8 +979,6 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       gWaistRx = uWaistRx + skinTightClingScaled;
       gWaistRz = uWaistRz + skinTightClingScaled;
 
-      // 2. Apply realistic horizontal-stretch vertical ride-up:
-      // Shorten rendered hem height upward so a physically tight XS clearly exposes the mannequin's bare lower stomach above the dark belt ring!
       const effectiveTightnessCm = Math.max(
         2.5,
         Math.abs(chestEaseCm) + (1.5 - chestEaseCm) * 1.4
@@ -914,17 +992,15 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       gHemRx = bodyAtHem.rx + skinTightClingScaled;
       gHemRz = bodyAtHem.rz + skinTightClingScaled;
 
-      // 3. Tighten sleeve cylinder right down onto mannequin's bicep (+0.15cm tight grip)
-      sleeveTopR = armTopR + skinTightClingScaled * 1.1;
+      sleeveTopR = armTopR + skinTightClingScaled * 1.15;
       sleeveCuffR =
         garment.category === 'tshirt'
-          ? armTopR * 0.88 + skinTightClingScaled
+          ? armTopR * 0.87 + skinTightClingScaled
           : armWristR + skinTightClingScaled;
       gSleeveLen = Math.max(10, (spec.sleeve_cm - 1.2) * S);
     } else if (chestEaseCm <= 8.0) {
-      // FITTED CLOSE / SNUG MODE (positive chest room +1.1 to +8.0 cm, e.g. Size M on a larger chest):
-      // Sits cleanly close to the body with tailored sides WITHOUT falsely riding up above the stomach!
-      const fittedGapScaled = Math.max(0.24, (chestEaseCm / (2 * Math.PI)) * S);
+      // FITTED CLOSE / SNUG MODE (+1.1 to +8.0 cm chest ease)
+      const fittedGapScaled = Math.max(0.26, (chestEaseCm / (2 * Math.PI)) * S);
       gChestRx = uChestRx + fittedGapScaled * 1.05;
       gChestRz = uChestRz + fittedGapScaled * 1.0;
       gRibRx = Math.max(uRibRx + fittedGapScaled * 0.95, gChestRx * 0.91);
@@ -932,7 +1008,6 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       gWaistRx = Math.max(uWaistRx + fittedGapScaled * 0.95, gChestRx * 0.88);
       gWaistRz = Math.max(uWaistRz + fittedGapScaled * 0.95, gChestRz * 0.87);
 
-      // True length landing (no false stomach ride-up)
       gHemY = neckBaseY - verdict.effective_length_cm * S;
       const bodyAtHem = getMannequinRadiusAtY(gHemY);
       gHemRx = Math.max(
@@ -944,31 +1019,33 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
         gChestRz * 0.9
       );
 
-      const sleeveFittedGap = Math.max(0.28 * S, fittedGapScaled * 0.85);
+      const sleeveFittedGap = Math.max(0.32 * S, fittedGapScaled * 0.85);
       sleeveTopR = armTopR + sleeveFittedGap;
       sleeveCuffR =
         garment.category === 'tshirt'
-          ? sleeveTopR * 0.91
+          ? sleeveTopR * 0.92
           : Math.max(armWristR + 0.35 * S, sleeveTopR * 0.68);
       gSleeveLen = spec.sleeve_cm * S;
     } else {
-      // RELAXED ROOM / BOXY DRAPE MODE (chestEaseCm > 8.0 cm):
-      // Expand garment cross-section outward by true radial ease
+      // RELAXED ROOM / BOXY DRAPE MODE (chestEaseCm > 8.0 cm)
       const radialGapScaled = radialDrapeGapCm * S;
       const gBaseR = (verdict.effective_chest_cm * S) / (2 * Math.PI);
       const gBaseRx = gBaseR * 1.15;
       const gBaseRz = gBaseR * 0.85;
 
-      gChestRx = Math.max(
-        uChestRx + radialGapScaled * 1.15,
-        gBaseRx + radialGapScaled * 0.45
+      // Keep relaxed torso width inside the anatomical shoulder joint so the armpit cleft separates cleanly
+      gChestRx = Math.min(
+        uHalfShoulder - 1.15,
+        Math.max(
+          uChestRx + Math.min(2.35, radialGapScaled * 0.88),
+          Math.min(uChestRx + 2.45, gBaseRx)
+        )
       );
       gChestRz = Math.max(
-        uChestRz + radialGapScaled * 1.05,
-        gBaseRz + radialGapScaled * 0.45
+        uChestRz + radialGapScaled * 0.95,
+        gBaseRz + radialGapScaled * 0.35
       );
 
-      // Hang sides straighter for a boxy drape in Regular / Oversized
       const boxiness =
         verdict.drape_tag === 'BOXY DRAPE'
           ? 0.99
@@ -976,44 +1053,42 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
           ? 0.95
           : 0.92;
 
-      gRibRx = Math.max(uRibRx + radialGapScaled, gChestRx * (boxiness - 0.01));
-      gRibRz = Math.max(uRibRz + radialGapScaled, gChestRz * (boxiness - 0.01));
-      gWaistRx = Math.max(uWaistRx + radialGapScaled, gChestRx * boxiness);
-      gWaistRz = Math.max(uWaistRz + radialGapScaled, gChestRz * boxiness);
+      gRibRx = Math.max(uRibRx + Math.min(2.2, radialGapScaled * 0.85), gChestRx * (boxiness - 0.01));
+      gRibRz = Math.max(uRibRz + radialGapScaled * 0.9, gChestRz * (boxiness - 0.01));
+      gWaistRx = Math.max(uWaistRx + Math.min(2.2, radialGapScaled * 0.85), gChestRx * boxiness);
+      gWaistRz = Math.max(uWaistRz + radialGapScaled * 0.9, gChestRz * boxiness);
 
-      // Drop hem below the belt line toward the mid-fly / low hip per effective_length_cm
       gHemY = neckBaseY - verdict.effective_length_cm * S;
       const bodyAtHem = getMannequinRadiusAtY(gHemY);
       gHemRx = Math.max(
-        bodyAtHem.rx + radialGapScaled * 1.1,
-        gChestRx * (boxiness + 0.02)
+        bodyAtHem.rx + Math.min(2.3, radialGapScaled * 0.9),
+        gChestRx * (boxiness + 0.01)
       );
       gHemRz = Math.max(
-        bodyAtHem.rz + radialGapScaled * 1.05,
+        bodyAtHem.rz + radialGapScaled * 0.95,
         gChestRz * (boxiness + 0.02)
       );
 
-      // Widen sleeve cylinders noticeably around the arms so open arm clearance is visible
-      const sleeveGapScaled = Math.max(0.65 * S, radialGapScaled * 0.95);
+      const sleeveGapScaled = Math.max(0.55 * S, Math.min(1.35, radialGapScaled * 0.58));
       sleeveTopR = armTopR + sleeveGapScaled;
       sleeveCuffR =
         garment.category === 'tshirt'
           ? sleeveTopR * 0.96
-          : Math.max(armWristR + 0.65 * S, sleeveTopR * 0.72);
+          : Math.max(armWristR + 0.65 * S, sleeveTopR * 0.74);
       gSleeveLen = spec.sleeve_cm * S;
     }
 
-    // --- CONTINUOUS LOFTED SHOULDER YOKE UP TO COLLAR (ZERO BARE SHOULDERS) ---
+    // --- NATURAL TRAPEZIUS-SLOPED TORSO YOKE (SLEEK CONTINUOUS DOWNWARD SLOPE, ZERO SHOULDER-PAD BUMPS) ---
     const yokeClearance = isTightRestrictive
-      ? skinTightClingScaled * 1.4
-      : Math.max(0.65 * S, radialDrapeGapCm * S * 0.6);
+      ? skinTightClingScaled * 1.15
+      : Math.max(0.35 * S, Math.min(0.85 * S, radialDrapeGapCm * S * 0.35));
 
-    const gCollarRx = neckRx + Math.max(0.35 * S, yokeClearance * 0.8);
-    const gCollarRz = neckRz + Math.max(0.35 * S, yokeClearance * 0.8);
+    const gCollarRx = neckRx + Math.max(0.3 * S, yokeClearance * 0.7);
+    const gCollarRz = neckRz + Math.max(0.3 * S, yokeClearance * 0.7);
 
-    // Shoulder yoke completely encloses the mannequin's upper chest and deltoid shoulder slope
-    const fullShoulderYokeRx = uHalfShoulder + armTopR * 0.56 + yokeClearance;
-    const fullShoulderYokeRz = uChestRz * 0.88 + yokeClearance;
+    // Taper torso yoke smoothly along the natural trapezius slope (cleanly enclosing mannequin shoulder)
+    const upperYokeRx = uHalfShoulder * 0.96 + yokeClearance * 0.6;
+    const upperYokeRz = uChestRz * 0.84 + yokeClearance;
 
     const garmentTorsoSlices: LoftSlice[] = [
       { y: gHemY, rx: gHemRx, rz: gHemRz, zOffset: 0.15 },
@@ -1028,26 +1103,26 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       { y: chestLevelY, rx: gChestRx, rz: gChestRz, zOffset: 0.75 },
       {
         y: armpitLevelY,
-        rx: Math.max(gChestRx, fullShoulderYokeRx * 0.98),
-        rz: Math.max(gChestRz * 0.96, fullShoulderYokeRz),
-        zOffset: 0.45,
+        rx: gChestRx * 0.95,
+        rz: Math.max(gChestRz * 0.91, upperYokeRz),
+        zOffset: 0.42,
       },
       {
-        y: uShoulderY - 0.8,
-        rx: fullShoulderYokeRx,
-        rz: fullShoulderYokeRz,
-        zOffset: 0.1,
+        y: uShoulderY - 0.95,
+        rx: uHalfShoulder * 0.99 + yokeClearance * 0.55,
+        rz: upperYokeRz,
+        zOffset: 0.08,
       },
       {
-        y: uShoulderY + 0.5,
-        rx: fullShoulderYokeRx * 0.9,
-        rz: fullShoulderYokeRz * 0.9,
+        y: uShoulderY + 0.2,
+        rx: uHalfShoulder * 0.89 + yokeClearance * 0.5,
+        rz: uChestRz * 0.76 + yokeClearance * 0.75,
         zOffset: 0,
       },
       {
-        y: uShoulderY + 2.0,
-        rx: (fullShoulderYokeRx * 0.68 + gCollarRx) * 0.52,
-        rz: (fullShoulderYokeRz * 0.76 + gCollarRz) * 0.52,
+        y: neckBaseY - 1.15,
+        rx: (uHalfShoulder * 0.58 + gCollarRx) * 0.5,
+        rz: (uChestRz * 0.66 + gCollarRz) * 0.5,
         zOffset: 0,
       },
       {
@@ -1068,85 +1143,201 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     garmentTorsoMesh.renderOrder = isXRayCloth ? 2 : 1;
     garmentGroup.add(garmentTorsoMesh);
 
-    // --- SEAMLESS ROUNDED SHOULDER CAP DOMES (Flush with Shoulder Slope, ZERO bare clay or puffy bulge) ---
-    const leftShoulderCapCenter = new THREE.Vector3(
-      -uHalfShoulder + 0.25,
-      uShoulderY - 1.15,
-      0.04
-    );
-    const rightShoulderCapCenter = new THREE.Vector3(
-      uHalfShoulder - 0.25,
-      uShoulderY - 1.15,
-      0.04
+    // --- CONTOURED SHOULDER-TO-SLEEVE LOFT & GRAVITY SLEEVE DRAPE ---
+    // Gravity-true tailoring rule: excess fabric in oversized/drop-shoulder sleeves
+    // hangs BELOW the arm (rDown) and around the front/back (rFrontBack) — NEVER puffing
+    // upward above the shoulder bone (rUp stays flush with the mannequin's top arm contour)!
+    const dropFactor = Math.max(
+      0,
+      Math.min(1, (shoulderDropPerSideCm - 0.5) / 5.0)
     );
 
-    const capRx = sleeveTopR * 1.12;
-    const capRy = sleeveTopR * 0.76;
-    const capRz = Math.max(sleeveTopR * 1.02, fullShoulderYokeRz * 0.82);
-
-    const leftCapDomeGeom = new THREE.SphereGeometry(1, 28, 22);
-    leftCapDomeGeom.scale(capRx, capRy, capRz);
-    leftCapDomeGeom.translate(
-      leftShoulderCapCenter.x,
-      leftShoulderCapCenter.y,
-      leftShoulderCapCenter.z
-    );
-    garmentGroup.add(new THREE.Mesh(leftCapDomeGeom, clothMaterial));
-
-    const rightCapDomeGeom = new THREE.SphereGeometry(1, 28, 22);
-    rightCapDomeGeom.scale(capRx, capRy, capRz);
-    rightCapDomeGeom.translate(
-      rightShoulderCapCenter.x,
-      rightShoulderCapCenter.y,
-      rightShoulderCapCenter.z
-    );
-    garmentGroup.add(new THREE.Mesh(rightCapDomeGeom, clothMaterial));
-
-    // --- SLEEVE CYLINDERS & STITCHED SHOULDER SEAM PLACEMENT AT ±(garmentShoulder / 2) ---
-    const gHalfShoulder = gShoulderW / 2;
-    const shoulderDeltaHalf = gHalfShoulder - uHalfShoulder;
-
-    // Physical sleeve cylinder starts at the shoulder cap dome and extends down along the arm vector
-    const totalArmReachFromBone = Math.max(
+    const rawDropDeltaScaled = Math.max(0, shoulderDropPerSideCm * S * 0.65);
+    const totalArmReachFromJoint = Math.max(
       gSleeveLen,
-      shoulderDeltaHalf + gSleeveLen
+      rawDropDeltaScaled + gSleeveLen * 0.94
     );
 
-    const leftCuffPos = new THREE.Vector3(
-      leftShoulderCapCenter.x - sinA * totalArmReachFromBone,
-      leftShoulderCapCenter.y - cosA * totalArmReachFromBone,
-      leftShoulderCapCenter.z +
-        (totalArmReachFromBone / Math.max(1, uArmLen)) * 0.85
-    );
-    const rightCuffPos = new THREE.Vector3(
-      rightShoulderCapCenter.x + sinA * totalArmReachFromBone,
-      rightShoulderCapCenter.y - cosA * totalArmReachFromBone,
-      rightShoulderCapCenter.z +
-        (totalArmReachFromBone / Math.max(1, uArmLen)) * 0.85
-    );
+    // Top radius at the shoulder crown is strictly locked to the mannequin's natural upper arm + thin cloth thickness
+    // so there is ZERO shoulder-pad bump on L/XL/XXL!
+    const flushTopArmR =
+      armTopR * 0.98 +
+      (isTightRestrictive
+        ? skinTightClingScaled
+        : Math.min(0.48 * S, yokeClearance * 0.88));
 
-    const leftSleeveGeom = buildLimbTubeGeometry(
-      leftShoulderCapCenter,
-      leftCuffPos,
-      sleeveTopR * 1.03,
-      sleeveCuffR,
-      32,
-      true
-    );
-    const rightSleeveGeom = buildLimbTubeGeometry(
-      rightShoulderCapCenter,
-      rightCuffPos,
-      sleeveTopR * 1.03,
-      sleeveCuffR,
-      32,
-      true
-    );
-    garmentGroup.add(new THREE.Mesh(leftSleeveGeom, clothMaterial));
-    garmentGroup.add(new THREE.Mesh(rightSleeveGeom, clothMaterial));
+    const buildSideShoulderAndSleeve = (side: -1 | 1) => {
+      const jointPos =
+        side === -1 ? leftShoulderJoint.clone() : rightShoulderJoint.clone();
 
-    // Collar & Category Details (T-Shirt Crew Rib vs. Shirt Collar, Placket & Cuffs)
+      const armDir = new THREE.Vector3(
+        side * sinA,
+        -cosA,
+        0.045
+      ).normalize();
+
+      const rawUp = new THREE.Vector3(side * 0.25, 1, 0).normalize();
+      const armUpVec = rawUp
+        .clone()
+        .addScaledVector(armDir, -rawUp.dot(armDir))
+        .normalize();
+      const armFrontVec = new THREE.Vector3(0, 0, 1);
+
+      // Station 0: Embedded deep inside the contoured shoulder yoke so there is ZERO notch or gap
+      const yokeRootCenter = new THREE.Vector3(
+        side * (uHalfShoulder - 4.4),
+        uShoulderY - 1.15,
+        0.04
+      );
+
+      // Station 1: Intermediate shoulder-yoke bridge station
+      const yokeBridgeCenter = new THREE.Vector3(
+        side * (uHalfShoulder - 2.0),
+        uShoulderY - 0.72,
+        0.05
+      );
+
+      // Station 2: Natural shoulder-bone crown (emerges flush at the deltoid curve with zero upward bump)
+      const crownCenter = new THREE.Vector3(
+        side * (uHalfShoulder - 0.35),
+        uShoulderY - 0.85,
+        0.05
+      );
+
+      const makeArmSectionAtDist = (
+        distFromJoint: number
+      ): OrientedCrossSection => {
+        const progress = Math.max(
+          0,
+          Math.min(1, distFromJoint / Math.max(1, totalArmReachFromJoint))
+        );
+
+        // Gravity hang: on relaxed/drop-shoulder sizes, the sleeve drapes slightly steeper downward
+        const gravityDropY =
+          dropFactor *
+          Math.pow(progress, 1.05) *
+          (garment.category === 'tshirt' ? 1.55 : 1.0);
+        const gravityInwardX =
+          -side *
+          dropFactor *
+          Math.pow(progress, 1.15) *
+          (garment.category === 'tshirt' ? 0.65 : 0.45);
+
+        const baseCenter = jointPos
+          .clone()
+          .addScaledVector(armDir, distFromJoint);
+        baseCenter.x += gravityInwardX;
+        baseCenter.y -= gravityDropY;
+
+        const targetOuterRAtCuff =
+          sleeveCuffR *
+          (1.0 +
+            dropFactor *
+              (garment.category === 'tshirt' ? 0.24 : 0.12));
+
+        // At progress = 0 (shoulder crown), rUp is locked to flushTopArmR (no shoulder pad);
+        // toward progress = 1 (cuff), rUp flares to targetOuterRAtCuff so oversized sleeves show a clear air gap around the arm!
+        const rUp = THREE.MathUtils.lerp(
+          flushTopArmR,
+          targetOuterRAtCuff,
+          Math.pow(progress, 0.82)
+        );
+
+        const extraVolumeR = THREE.MathUtils.lerp(
+          sleeveTopR,
+          sleeveCuffR,
+          progress
+        );
+        const rDown =
+          extraVolumeR *
+          THREE.MathUtils.lerp(
+            0.94,
+            1.06 +
+              dropFactor *
+                (garment.category === 'tshirt' ? 0.24 : 0.14),
+            progress
+          );
+        const rFrontBack = extraVolumeR * (0.98 + dropFactor * 0.14);
+
+        return {
+          center: baseCenter,
+          upVec: armUpVec.clone(),
+          frontVec: armFrontVec.clone(),
+          rUp,
+          rDown,
+          rFrontBack,
+        };
+      };
+
+      const sections: OrientedCrossSection[] = [
+        // 0. Deep inner torso-yoke anchor (100% enclosed inside garmentTorsoMesh)
+        {
+          center: yokeRootCenter,
+          upVec: armUpVec.clone(),
+          frontVec: armFrontVec.clone(),
+          rUp: flushTopArmR * 0.96,
+          rDown: sleeveTopR * 0.9,
+          rFrontBack: sleeveTopR * 0.92,
+        },
+        // 1. Mid-yoke shoulder bridge (overlapping seamlessly with upper torso yoke)
+        {
+          center: yokeBridgeCenter,
+          upVec: armUpVec.clone(),
+          frontVec: armFrontVec.clone(),
+          rUp: flushTopArmR * 1.02,
+          rDown: sleeveTopR * 0.96,
+          rFrontBack: sleeveTopR * 0.96,
+        },
+        // 2. Natural shoulder-bone crown (flush transition at deltoid)
+        {
+          center: crownCenter,
+          upVec: armUpVec.clone(),
+          frontVec: armFrontVec.clone(),
+          rUp: flushTopArmR * 1.01,
+          rDown: sleeveTopR * 0.98,
+          rFrontBack: sleeveTopR * 0.96,
+        },
+      ];
+
+      const armStationCount = 9;
+      for (let k = 0; k <= armStationCount; k++) {
+        const t = k / armStationCount;
+        const d = THREE.MathUtils.lerp(0.2, totalArmReachFromJoint, t);
+        sections.push(makeArmSectionAtDist(d));
+      }
+
+      const loftGeom = buildOrientedSectionLoftGeometry(sections, 36, true);
+      const loftMesh = new THREE.Mesh(loftGeom, clothMaterial);
+      loftMesh.renderOrder = isXRayCloth ? 2 : 1;
+      garmentGroup.add(loftMesh);
+
+      // Smooth rounded top shoulder-to-sleeve cap in the exact same fabric material & shading
+      // embedded at the shoulder yoke junction so there are ZERO open notches or gaps at any size!
+      const shoulderCapGeom = new THREE.SphereGeometry(1, 28, 22);
+      shoulderCapGeom.scale(
+        flushTopArmR * 1.24,
+        flushTopArmR * 0.88,
+        sleeveTopR * 0.98
+      );
+      shoulderCapGeom.rotateZ(-side * (armAngle * 0.52));
+      shoulderCapGeom.translate(
+        side * (uHalfShoulder - 1.1),
+        uShoulderY - 0.72,
+        0.06
+      );
+      const shoulderCapMesh = new THREE.Mesh(shoulderCapGeom, clothMaterial);
+      shoulderCapMesh.renderOrder = isXRayCloth ? 2 : 1;
+      garmentGroup.add(shoulderCapMesh);
+
+      return sections;
+    };
+
+    buildSideShoulderAndSleeve(-1);
+    buildSideShoulderAndSleeve(1);
+
+    // Collar & Category Details (T-Shirt Crew Rib vs. Shirt Collar & Placket)
     if (garment.category === 'tshirt') {
-      const collarRingGeom = new THREE.TorusGeometry(gCollarRx, 0.72, 16, 44);
+      const collarRingGeom = new THREE.TorusGeometry(gCollarRx, 0.68, 16, 44);
       collarRingGeom.rotateX(Math.PI / 2);
       collarRingGeom.scale(1, 1, gCollarRz / gCollarRx);
       collarRingGeom.translate(0, neckBaseY + 0.45, 0);
@@ -1173,172 +1364,55 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     dynamicGroup.add(garmentGroup);
 
     // =========================================================================
-    // 3. STITCHED SHOULDER SEAMS (SNAPPED FLUSH +0.02 ON MESH SURFACE),
-    //    ANATOMICAL LANDMARKS & TIGHTNESS TENSION LINES
+    // 3. CLEAN ANATOMICAL LANDMARKS (Shoulder-Bone Dots, Wrist Rings & Physical Tightness Cues ONLY)
     // =========================================================================
     const guidesGroup = new THREE.Group();
-
-    const seamColor = showGuides
-      ? isTightRestrictive
-        ? '#B91C1C'
-        : '#8C583A'
-      : clothLook.seamColorHex;
-    const seamRadius = showGuides ? 0.19 : 0.14;
-    const seamMat = new THREE.MeshBasicMaterial({ color: seamColor });
-
-    // Compute exact parametric fraction along the sleeve cylinder (or inward on shoulder cap)
-    // so the stitched armhole seam ring sits flush (+0.02 offset) directly on the outer mesh surface!
-    const sleeveStartR = sleeveTopR * 1.03;
-    const leftSleeveLen = leftCuffPos.distanceTo(leftShoulderCapCenter);
-    const isNarrowShoulder = shoulderDeltaHalf < -0.15;
-    const sleeveFractionT = isNarrowShoulder
-      ? 0.0
-      : shoulderDeltaHalf > 0.25
-      ? Math.min(
-          0.42,
-          Math.max(0.08, (shoulderDeltaHalf * 0.85) / Math.max(1, leftSleeveLen))
-        )
-      : 0.04;
-
-    const buildFlushShoulderSeamAndTopStitch = (
-      capCenter: THREE.Vector3,
-      cuffPos: THREE.Vector3,
-      side: -1 | 1
-    ) => {
-      const axisDir = new THREE.Vector3()
-        .subVectors(cuffPos, capCenter)
-        .normalize();
-
-      // Ortho basis perpendicular to the exact sleeve cylinder axis:
-      // upOrtho points toward the top ridge of the sleeve/shoulder (+Y)
-      const rawUp = new THREE.Vector3(0, 1, 0);
-      const upOrtho = rawUp
-        .clone()
-        .addScaledVector(axisDir, -rawUp.dot(axisDir))
-        .normalize();
-      const frontOrtho = new THREE.Vector3()
-        .crossVectors(upOrtho, axisDir)
-        .normalize();
-
-      let ringCenter: THREE.Vector3;
-      let rxSurface: number;
-      let rzSurface: number;
-
-      if (isNarrowShoulder) {
-        // Pulled slightly inward onto the shoulder cap dome surface (+0.02 offset, flush with shoulder slope)
-        const inwardShift = Math.min(
-          0.7,
-          Math.max(0.25, Math.abs(shoulderDeltaHalf) * 0.35)
-        );
-        ringCenter = capCenter
-          .clone()
-          .add(new THREE.Vector3(-side * inwardShift, 0, 0));
-        rxSurface = capRy * 0.88 + 0.02;
-        rzSurface = capRz * 0.88 + 0.02;
-      } else {
-        // Directly on the tapered sleeve cylinder cross-section at sleeveFractionT (+0.02 offset)
-        ringCenter = capCenter.clone().lerp(cuffPos, sleeveFractionT);
-        const exactCylR = THREE.MathUtils.lerp(
-          sleeveStartR,
-          sleeveCuffR,
-          sleeveFractionT
-        );
-        rxSurface = exactCylR + 0.02;
-        rzSurface = exactCylR + 0.02;
-      }
-
-      const loopPts: THREE.Vector3[] = [];
-      const loopSegments = 36;
-      for (let k = 0; k <= loopSegments; k++) {
-        const a = (k / loopSegments) * Math.PI * 2;
-        const p = ringCenter
-          .clone()
-          .addScaledVector(upOrtho, Math.sin(a) * rxSurface)
-          .addScaledVector(frontOrtho, Math.cos(a) * rzSurface);
-        loopPts.push(p);
-      }
-
-      const loopCurve = new THREE.CatmullRomCurve3(loopPts, true);
-      const loopGeom = new THREE.TubeGeometry(
-        loopCurve,
-        40,
-        seamRadius,
-        8,
-        true
-      );
-      guidesGroup.add(new THREE.Mesh(loopGeom, seamMat));
-
-      // Top shoulder seam stitch running flush along the shoulder yoke from collar to the exact top vertex of the loop
-      const topOfSeam = ringCenter
-        .clone()
-        .addScaledVector(upOrtho, rxSurface);
-      const collarAnchor = new THREE.Vector3(
-        side * (gCollarRx + 0.02),
-        neckBaseY + 0.42,
-        0
-      );
-      const midSlope = new THREE.Vector3(
-        (collarAnchor.x + topOfSeam.x) * 0.5,
-        (collarAnchor.y + topOfSeam.y) * 0.5 + 0.16,
-        0.04
-      );
-      const topStitchCurve = new THREE.CatmullRomCurve3([
-        collarAnchor,
-        midSlope,
-        topOfSeam,
-      ]);
-      const topStitchGeom = new THREE.TubeGeometry(
-        topStitchCurve,
-        24,
-        seamRadius * 0.9,
-        8,
-        false
-      );
-      guidesGroup.add(new THREE.Mesh(topStitchGeom, seamMat));
-    };
-
-    buildFlushShoulderSeamAndTopStitch(
-      leftShoulderCapCenter,
-      leftCuffPos,
-      -1
-    );
-    buildFlushShoulderSeamAndTopStitch(
-      rightShoulderCapCenter,
-      rightCuffPos,
-      1
-    );
+    const isPhysicallyTight = isTightRestrictive || chestEaseCm <= 1.5;
 
     if (showGuides) {
-      const landmarkMat = new THREE.MeshBasicMaterial({ color: '#7C4D34' });
-      const statusHemMat = new THREE.MeshBasicMaterial({
-        color: TONE_HEX[verdict.overall_tone],
+      // 1. Highlighted Anatomical Shoulder-Bone Marker Dots at ±(userShoulder / 2)
+      const boneCoreMat = new THREE.MeshBasicMaterial({
+        color: '#C25E00',
+        depthTest: false,
+      });
+      const boneHaloMat = new THREE.MeshBasicMaterial({
+        color: '#F2EDE4',
+        depthTest: false,
       });
 
-      // 1. Anatomical Shoulder-Bone Anchor Dots at ±(userShoulder / 2)
-      const boneDotGeom = new THREE.SphereGeometry(0.9, 16, 16);
-      const leftBoneDot = new THREE.Mesh(boneDotGeom, landmarkMat);
-      leftBoneDot.position.set(
-        -uHalfShoulder,
-        uShoulderY + 1.05,
-        0.15
-      );
-      guidesGroup.add(leftBoneDot);
+      const boneSurfaceY = uShoulderY - 0.85 + flushTopArmR * 0.92 + 0.35;
 
-      const rightBoneDot = new THREE.Mesh(boneDotGeom.clone(), landmarkMat);
-      rightBoneDot.position.set(
-        uHalfShoulder,
-        uShoulderY + 1.05,
-        0.15
-      );
-      guidesGroup.add(rightBoneDot);
+      const addShoulderBoneMarker = (side: -1 | 1) => {
+        const pos = new THREE.Vector3(
+          side * (uHalfShoulder - 0.25),
+          boneSurfaceY,
+          0.35
+        );
 
-      // 2. Wrist Landmark Rings at both wrists
-      const wristDirLeft = new THREE.Vector3(-sinA, -cosA, 0.04).normalize();
-      const wristDirRight = new THREE.Vector3(sinA, -cosA, 0.04).normalize();
+        const haloGeom = new THREE.SphereGeometry(1.05, 18, 18);
+        const haloMesh = new THREE.Mesh(haloGeom, boneHaloMat);
+        haloMesh.position.copy(pos);
+        haloMesh.renderOrder = 11;
+        guidesGroup.add(haloMesh);
+
+        const coreGeom = new THREE.SphereGeometry(0.72, 18, 18);
+        const coreMesh = new THREE.Mesh(coreGeom, boneCoreMat);
+        coreMesh.position.copy(pos);
+        coreMesh.renderOrder = 12;
+        guidesGroup.add(coreMesh);
+      };
+
+      addShoulderBoneMarker(-1);
+      addShoulderBoneMarker(1);
+
+      // 2. Subtle Wrist Landmark Rings at both wrists
+      const landmarkMat = new THREE.MeshBasicMaterial({ color: '#7C4D34' });
+      const wristDirLeft = new THREE.Vector3(-sinA, -cosA, 0.045).normalize();
+      const wristDirRight = new THREE.Vector3(sinA, -cosA, 0.045).normalize();
 
       const leftWristRing = new THREE.TorusGeometry(
         armWristR + 0.15,
-        0.22,
+        0.2,
         10,
         28
       );
@@ -1353,7 +1427,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
 
       const rightWristRing = new THREE.TorusGeometry(
         armWristR + 0.15,
-        0.22,
+        0.2,
         10,
         28
       );
@@ -1370,44 +1444,24 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       );
       guidesGroup.add(new THREE.Mesh(rightWristRing, landmarkMat));
 
-      // 3. Garment Bottom Hem Status Ring
-      const hemPts: THREE.Vector3[] = [];
-      for (let j = 0; j <= 48; j++) {
-        const th = (j / 48) * Math.PI * 2;
-        hemPts.push(
-          new THREE.Vector3(
-            Math.sin(th) * (gHemRx + 0.14),
-            gHemY,
-            Math.cos(th) * (gHemRz + 0.14) + 0.15
-          )
-        );
-      }
-      const hemCurve = new THREE.CatmullRomCurve3(hemPts, true);
-      guidesGroup.add(
-        new THREE.Mesh(
-          new THREE.TubeGeometry(hemCurve, 48, 0.28, 8, true),
-          statusHemMat
-        )
-      );
-
-      // 4. Horizontal Terracotta Pull / Tension Lines (#B91C1C) across stretched chest & armpits when tight
-      if (isTightRestrictive) {
+      // 3. Subtle Muted-Red Tightness Cues ONLY when the garment is physically tight (chestEase <= 1.5 cm, e.g. XS/S)
+      // NEVER render a red warning rim on Regular, Relaxed, or Boxy Drape sizes (M/L/XL/XXL)!
+      if (isPhysicallyTight) {
         const tensionMat = new THREE.MeshBasicMaterial({ color: '#B91C1C' });
         const tensionLevels = [
-          { y: armpitLevelY - 0.5, rx: gChestRx + 0.22, rz: gChestRz + 0.25 },
-          { y: chestLevelY + 0.5, rx: gChestRx + 0.24, rz: gChestRz + 0.3 },
-          { y: ribcageLevelY + 1.2, rx: gRibRx + 0.22, rz: gRibRz + 0.25 },
+          { y: armpitLevelY - 0.5, rx: gChestRx + 0.2, rz: gChestRz + 0.24 },
+          { y: chestLevelY + 0.5, rx: gChestRx + 0.22, rz: gChestRz + 0.28 },
+          { y: ribcageLevelY + 1.2, rx: gRibRx + 0.2, rz: gRibRz + 0.24 },
         ];
 
         for (const lvl of tensionLevels) {
           const arcPts: THREE.Vector3[] = [];
-          // Front horizontal tension arc from -65 deg to +65 deg across chest & armpits
           for (let s = -12; s <= 12; s++) {
-            const angle = (s / 12) * (Math.PI * 0.38);
+            const angle = (s / 12) * (Math.PI * 0.36);
             arcPts.push(
               new THREE.Vector3(
                 Math.sin(angle) * lvl.rx,
-                lvl.y + Math.cos(angle * 2) * 0.35,
+                lvl.y + Math.cos(angle * 2) * 0.3,
                 Math.cos(angle) * lvl.rz + 0.78
               )
             );
@@ -1415,11 +1469,31 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
           const tensionCurve = new THREE.CatmullRomCurve3(arcPts, false);
           guidesGroup.add(
             new THREE.Mesh(
-              new THREE.TubeGeometry(tensionCurve, 28, 0.24, 8, false),
+              new THREE.TubeGeometry(tensionCurve, 28, 0.2, 8, false),
               tensionMat
             )
           );
         }
+
+        // Subtle muted-red ride-up hem rim ONLY when physically tight (chestEase <= 1.5 cm)
+        const hemPts: THREE.Vector3[] = [];
+        for (let j = 0; j <= 48; j++) {
+          const th = (j / 48) * Math.PI * 2;
+          hemPts.push(
+            new THREE.Vector3(
+              Math.sin(th) * (gHemRx + 0.12),
+              gHemY,
+              Math.cos(th) * (gHemRz + 0.12) + 0.15
+            )
+          );
+        }
+        const hemCurve = new THREE.CatmullRomCurve3(hemPts, true);
+        guidesGroup.add(
+          new THREE.Mesh(
+            new THREE.TubeGeometry(hemCurve, 48, 0.22, 8, true),
+            tensionMat
+          )
+        );
       }
     }
 
@@ -1450,14 +1524,14 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       className="w-full h-full bg-[#F3F0EA] border border-[#E7E3DC] p-3.5 select-none flex flex-col justify-between space-y-2.5"
       data-testid="drape-3d-viewer"
     >
-      {/* Top 3D Header Bar with Locked 3 Garment Swatches + Dynamic Tightness / Drape Gap Badge */}
+      {/* Top 3D Header Bar with Locked 3 Garment Swatches + Dynamic Tightness / Drape Badge */}
       <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E7E3DC]">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[11px] uppercase tracking-widest text-[#141413] font-bold whitespace-nowrap shrink-0">
             3D FIT MODEL · SIZE {verdict.size}
           </span>
 
-          {/* Honest Plain-English Drape Tag (ZERO un-evidenced radial cm numbers) */}
+          {/* Honest Plain-English Drape Tag */}
           <span
             className={`px-2 py-0.5 text-[10px] font-mono-tabular uppercase tracking-wider font-bold border whitespace-nowrap shrink-0 ${
               isTightRestrictive
@@ -1473,7 +1547,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
           </span>
         </div>
 
-        {/* 3 Locked Compact Garment Color Swatches: Black | Forest | Espresso */}
+        {/* 3 Locked Compact Garment Color Swatches: Forest | Black | Espresso */}
         <div
           className="inline-flex items-center gap-1"
           role="group"
@@ -1511,22 +1585,22 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
           aria-label={`Interactive 3D mannequin and ${garment.category} fit shell for Size ${verdict.size}`}
         />
 
-        {/* Subtle Top-Left Legend */}
-        <div className="pointer-events-none absolute top-2 left-2 bg-white/90 border border-[#E7E3DC] px-2 py-0.5 text-[10px] text-[#6B665E] flex items-center gap-2">
+        {/* Single Compact 1-Line Translucent Legend Pill Pinned Cleanly at Top-Left */}
+        <div className="pointer-events-none absolute top-2 left-2 bg-white/75 backdrop-blur-[2px] border border-[#E7E3DC]/90 rounded-full px-2.5 py-0.5 text-[10px] leading-tight text-[#4A4640] whitespace-nowrap inline-flex items-center gap-1.5">
           <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-[#7C4D34]" />
-            Shoulder Bone
+            <span className="w-2 h-2 rounded-full bg-[#C25E00] inline-block shrink-0" />
+            <span>Shoulder Bone</span>
           </span>
-          <span>·</span>
+          <span className="text-[#9C9488]">·</span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-1 bg-[#3A3530]" />
-            Belt Line
+            <span className="w-2.5 h-[2px] bg-[#3A3530] inline-block shrink-0" />
+            <span>Belt Line</span>
           </span>
         </div>
 
-        {/* Subtle Bottom-Right Drag Hint */}
-        <div className="pointer-events-none absolute bottom-2 right-2 bg-white/85 border border-[#E7E3DC] px-2 py-0.5 text-[10px] text-[#6B665E]">
-          Drag 360° · Scroll zoom
+        {/* Clean Translucent Bottom-Right Drag Hint Pill Inside Canvas (Zero Clipping) */}
+        <div className="pointer-events-none absolute bottom-2 right-2 bg-white/75 backdrop-blur-[2px] border border-[#E7E3DC]/90 rounded-full px-2.5 py-0.5 text-[10px] leading-tight text-[#4A4640] whitespace-nowrap">
+          Drag 360° · Scroll to zoom
         </div>
       </div>
 
