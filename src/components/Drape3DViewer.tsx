@@ -313,7 +313,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: true,
-        alpha: false,
+        alpha: true,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -345,7 +345,8 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
-    renderer.setClearColor('#EFECE4', 1);
+    renderer.setClearColor(0x000000, 0);
+    renderer.domElement.style.background = 'transparent';
 
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
@@ -357,7 +358,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#EFECE4');
+    scene.background = null;
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envMap = pmremGenerator.fromScene(
@@ -366,6 +367,8 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     ).texture;
     scene.environment = envMap;
     pmremGenerator.dispose();
+    // Restore transparent clear color after PMREMGenerator completes
+    renderer.setClearColor(0x000000, 0);
 
     // Warm Atelier Three-Point Lighting
     const hemiLight = new THREE.HemisphereLight('#FFF8EE', '#C8BCA8', 0.55);
@@ -383,13 +386,15 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     rimLight.position.set(0, 45, -70);
     scene.add(rimLight);
 
-    // Subtle Atelier Pedestal Base Ring (positioned with comfortable bottom breathing room)
+    // Subtle Atelier Pedestal Base Ring on the blue cutting mat
     const floorGroup = new THREE.Group();
     floorGroup.position.set(0, -39, 0);
     const discGeom = new THREE.RingGeometry(11.8, 12.4, 48);
     discGeom.rotateX(-Math.PI / 2);
     const discMat = new THREE.MeshBasicMaterial({
-      color: '#CFC7BA',
+      color: '#FFFFFF',
+      transparent: true,
+      opacity: 0.45,
       side: THREE.DoubleSide,
     });
     floorGroup.add(new THREE.Mesh(discGeom, discMat));
@@ -452,6 +457,7 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
       if (disposed || rafId !== 0) return;
       rafId = requestAnimationFrame(() => {
         if (disposed) return;
+        renderer.setClearColor(0x000000, 0);
         renderer.render(scene, camera);
         afterDraw(() => {
           rafId = 0;
@@ -1372,11 +1378,11 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
     if (showGuides) {
       // 1. Highlighted Anatomical Shoulder-Bone Marker Dots at ±(userShoulder / 2)
       const boneCoreMat = new THREE.MeshBasicMaterial({
-        color: '#C25E00',
+        color: '#F5C542',
         depthTest: false,
       });
       const boneHaloMat = new THREE.MeshBasicMaterial({
-        color: '#F2EDE4',
+        color: '#141413',
         depthTest: false,
       });
 
@@ -1389,13 +1395,13 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
           0.35
         );
 
-        const haloGeom = new THREE.SphereGeometry(1.05, 18, 18);
+        const haloGeom = new THREE.SphereGeometry(1.08, 18, 18);
         const haloMesh = new THREE.Mesh(haloGeom, boneHaloMat);
         haloMesh.position.copy(pos);
         haloMesh.renderOrder = 11;
         guidesGroup.add(haloMesh);
 
-        const coreGeom = new THREE.SphereGeometry(0.72, 18, 18);
+        const coreGeom = new THREE.SphereGeometry(0.76, 18, 18);
         const coreMesh = new THREE.Mesh(coreGeom, boneCoreMat);
         coreMesh.position.copy(pos);
         coreMesh.renderOrder = 12;
@@ -1443,6 +1449,69 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
         rightWristPos.z
       );
       guidesGroup.add(new THREE.Mesh(rightWristRing, landmarkMat));
+
+      // 2b. Horizontal Belt Line Guide Ring around the 3D Mannequin & Garment at the exact 2D Blueprint belt-line ratio
+      // (neckBaseY - passport.torso_length_cm * S, matching beltY = neckY + passport.torso_length_cm * 2.52 in DrapeBlueprint.tsx)
+      const beltGuideT =
+        gHemY < waistLevelY
+          ? Math.min(
+              1,
+              Math.max(
+                0,
+                (waistLevelY - beltLevelY) /
+                  Math.max(0.1, waistLevelY - gHemY)
+              )
+            )
+          : 0;
+      const gRxAtBelt =
+        gHemY <= beltLevelY
+          ? THREE.MathUtils.lerp(gWaistRx, gHemRx, beltGuideT)
+          : uBeltRx;
+      const gRzAtBelt =
+        gHemY <= beltLevelY
+          ? THREE.MathUtils.lerp(gWaistRz, gHemRz, beltGuideT)
+          : uBeltRz;
+      const beltGuideRx = Math.max(uBeltRx, gRxAtBelt) + 0.34;
+      const beltGuideRz = Math.max(uBeltRz, gRzAtBelt) + 0.34;
+      const beltGuideZOffset =
+        gHemY <= beltLevelY
+          ? THREE.MathUtils.lerp(0.35, 0.15, beltGuideT)
+          : 0.25;
+
+      const beltGuideMat = new THREE.MeshBasicMaterial({
+        color: '#FFFFFF',
+        transparent: true,
+        opacity: 0.9,
+      });
+
+      // Dashed circumferential segments around beltLevelY so it reads as an architectural tailor's datum ring
+      const dashCount = 24;
+      for (let d = 0; d < dashCount; d++) {
+        const th0 = (d / dashCount) * Math.PI * 2;
+        const th1 = ((d + 0.62) / dashCount) * Math.PI * 2;
+        const segPts: THREE.Vector3[] = [];
+        for (let s = 0; s <= 4; s++) {
+          const th = THREE.MathUtils.lerp(th0, th1, s / 4);
+          const frontBulge =
+            Math.cos(th) > 0
+              ? Math.pow(Math.cos(th), 2) * 0.055 * beltGuideRz
+              : 0;
+          segPts.push(
+            new THREE.Vector3(
+              Math.sin(th) * beltGuideRx,
+              beltLevelY,
+              Math.cos(th) * beltGuideRz + beltGuideZOffset + frontBulge
+            )
+          );
+        }
+        const segCurve = new THREE.CatmullRomCurve3(segPts, false);
+        const segMesh = new THREE.Mesh(
+          new THREE.TubeGeometry(segCurve, 6, 0.17, 6, false),
+          beltGuideMat
+        );
+        segMesh.renderOrder = 10;
+        guidesGroup.add(segMesh);
+      }
 
       // 3. Subtle Muted-Red Tightness Cues ONLY when the garment is physically tight (chestEase <= 1.5 cm, e.g. XS/S)
       // NEVER render a red warning rim on Regular, Relaxed, or Boxy Drape sizes (M/L/XL/XXL)!
@@ -1521,25 +1590,25 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
 
   return (
     <div
-      className="w-full h-full bg-[#F3F0EA] border border-[#E7E3DC] p-3.5 select-none flex flex-col justify-between space-y-2.5"
+      className="w-full h-full bg-transparent px-2 py-2 select-none flex flex-col justify-between space-y-2.5 text-white"
       data-testid="drape-3d-viewer"
     >
-      {/* Top 3D Header Bar with Locked 3 Garment Swatches + Dynamic Tightness / Drape Badge */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E7E3DC]">
+      {/* Top 3D Header Bar with Locked 3 Garment Swatches + Dynamic Tightness / Drape Badge directly on Blue Mat */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/25">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[11px] uppercase tracking-widest text-[#141413] font-bold whitespace-nowrap shrink-0">
+          <span className="text-[11px] font-mono-tabular uppercase tracking-widest text-white font-bold whitespace-nowrap shrink-0">
             3D FIT MODEL · SIZE {verdict.size}
           </span>
 
           {/* Honest Plain-English Drape Tag */}
           <span
-            className={`px-2 py-0.5 text-[10px] font-mono-tabular uppercase tracking-wider font-bold border whitespace-nowrap shrink-0 ${
+            className={`px-2 py-0.5 text-[10px] font-mono-tabular uppercase tracking-wider font-bold border rounded-md whitespace-nowrap shrink-0 ${
               isTightRestrictive
-                ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
+                ? 'border-[#FF8A8A] bg-[#FEF2F2] text-[#B91C1C]'
                 : verdict.drape_tag === 'FITTED CLOSE' &&
                   verdict.overall_tone !== 'ideal'
-                ? 'border-[#B45309] bg-[#FEF3C7] text-[#B45309]'
-                : 'border-[#E7E3DC] bg-white text-[#141413]'
+                ? 'border-[#F5C542] bg-[#FEF3C7] text-[#B45309]'
+                : 'border-white/40 bg-[#0D47A1]/85 text-white'
             }`}
             data-testid="drape-status-badge"
           >
@@ -1560,14 +1629,14 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
                 key={swatch.id}
                 type="button"
                 onClick={() => onChangeClothLook(swatch)}
-                className={`px-2 py-0.5 text-[10px] border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2 py-0.5 text-[10px] rounded-md border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isSelected
-                    ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                    : 'bg-white border-[#E7E3DC] text-[#6B665E] font-medium hover:text-[#141413] hover:border-[#6E4730]'
+                    ? 'bg-[#F5C542] border-[#141413] text-[#141413] font-bold shadow-[1.5px_1.5px_0px_#141413]'
+                    : 'bg-[#0D47A1]/80 border-white/30 text-white/90 font-medium hover:bg-white/20 hover:text-white'
                 }`}
               >
                 <span
-                  className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0"
+                  className="w-2.5 h-2.5 rounded-full border border-white/50 shrink-0"
                   style={{ backgroundColor: swatch.baseColorHex }}
                 />
                 <span>{swatch.label}</span>
@@ -1577,35 +1646,35 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
         </div>
       </div>
 
-      {/* 3D WebGL Canvas Stage */}
-      <div className="relative w-full h-[320px] sm:h-[340px] bg-[#EFECE4] border border-[#E7E3DC] overflow-hidden">
+      {/* 3D WebGL Canvas Stage Straight on the Blue Cutting-Mat */}
+      <div className="relative w-full h-[320px] sm:h-[340px] bg-transparent overflow-hidden">
         <div
           ref={mountRef}
           className="w-full h-full cursor-grab active:cursor-grabbing"
           aria-label={`Interactive 3D mannequin and ${garment.category} fit shell for Size ${verdict.size}`}
         />
 
-        {/* Single Compact 1-Line Translucent Legend Pill Pinned Cleanly at Top-Left */}
-        <div className="pointer-events-none absolute top-2 left-2 bg-white/75 backdrop-blur-[2px] border border-[#E7E3DC]/90 rounded-full px-2.5 py-0.5 text-[10px] leading-tight text-[#4A4640] whitespace-nowrap inline-flex items-center gap-1.5">
+        {/* Single Compact 1-Line Legend Pill Pinned Cleanly at Top-Left */}
+        <div className="pointer-events-none absolute top-2 left-2 bg-[#0D47A1]/85 backdrop-blur-[2px] border border-white/35 rounded-full px-2.5 py-0.5 text-[10px] leading-tight text-white whitespace-nowrap inline-flex items-center gap-1.5">
           <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-[#C25E00] inline-block shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-[#F5C542] inline-block shrink-0" />
             <span>Shoulder Bone</span>
           </span>
-          <span className="text-[#9C9488]">·</span>
+          <span className="text-white/50">·</span>
           <span className="inline-flex items-center gap-1">
-            <span className="w-2.5 h-[2px] bg-[#3A3530] inline-block shrink-0" />
+            <span className="w-2.5 h-[2px] bg-white inline-block shrink-0" />
             <span>Belt Line</span>
           </span>
         </div>
 
-        {/* Clean Translucent Bottom-Right Drag Hint Pill Inside Canvas (Zero Clipping) */}
-        <div className="pointer-events-none absolute bottom-2 right-2 bg-white/75 backdrop-blur-[2px] border border-[#E7E3DC]/90 rounded-full px-2.5 py-0.5 text-[10px] leading-tight text-[#4A4640] whitespace-nowrap">
+        {/* Clean Bottom-Right Drag Hint Pill Inside Canvas (Zero Clipping) */}
+        <div className="pointer-events-none absolute bottom-2 right-2 bg-[#0D47A1]/85 backdrop-blur-[2px] border border-white/35 rounded-full px-2.5 py-0.5 text-[10px] leading-tight text-white/90 whitespace-nowrap">
           Drag 360° · Scroll to zoom
         </div>
       </div>
 
-      {/* Compact Bottom Toolbar: Camera Presets + Layer Toggles */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+      {/* Compact Bottom Toolbar: Camera Presets + Layer Toggles Directly on the Blue Mat */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-white/25">
         {/* Camera Presets: [ Front | Side | Shoulder Zoom | Back ] */}
         <div
           className="inline-flex flex-wrap items-center gap-1"
@@ -1626,10 +1695,10 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
                 key={cam.id}
                 type="button"
                 onClick={() => handleSelectCameraPreset(cam.id)}
-                className={`px-2 py-1 text-[10px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-2 py-1 text-[10px] font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   isActive
-                    ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                    : 'bg-white border-[#E7E3DC] text-[#6B665E] hover:text-[#141413] hover:border-[#6E4730]'
+                    ? 'bg-[#F5C542] border-[#141413] text-[#141413] font-bold shadow-[1.5px_1.5px_0px_#141413]'
+                    : 'bg-[#0D47A1]/80 border-white/30 text-white/90 hover:bg-white/20 hover:text-white'
                 }`}
               >
                 {cam.label}
@@ -1648,10 +1717,10 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
             type="button"
             onClick={() => setShowMannequin((v) => !v)}
             aria-pressed={showMannequin}
-            className={`px-2 py-1 text-[10px] font-semibold border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2 py-1 text-[10px] font-semibold rounded-md border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showMannequin
-                ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                : 'bg-white border-[#E7E3DC] text-[#6B665E] hover:text-[#141413]'
+                ? 'bg-[#F5C542] border-[#141413] text-[#141413] font-bold shadow-[1.5px_1.5px_0px_#141413]'
+                : 'bg-[#0D47A1]/80 border-white/30 text-white/90 hover:bg-white/20 hover:text-white'
             }`}
           >
             <Eye className="w-3 h-3" />
@@ -1662,10 +1731,10 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
             type="button"
             onClick={() => setIsXRayCloth((v) => !v)}
             aria-pressed={isXRayCloth}
-            className={`px-2 py-1 text-[10px] font-semibold border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2 py-1 text-[10px] font-semibold rounded-md border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               isXRayCloth
-                ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                : 'bg-white border-[#E7E3DC] text-[#6B665E] hover:text-[#141413]'
+                ? 'bg-[#F5C542] border-[#141413] text-[#141413] font-bold shadow-[1.5px_1.5px_0px_#141413]'
+                : 'bg-[#0D47A1]/80 border-white/30 text-white/90 hover:bg-white/20 hover:text-white'
             }`}
           >
             <Layers className="w-3 h-3" />
@@ -1676,10 +1745,10 @@ export const Drape3DViewer: React.FC<Drape3DViewerProps> = ({
             type="button"
             onClick={() => setShowGuides((v) => !v)}
             aria-pressed={showGuides}
-            className={`px-2 py-1 text-[10px] font-semibold border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
+            className={`px-2 py-1 text-[10px] font-semibold rounded-md border inline-flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               showGuides
-                ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                : 'bg-white border-[#E7E3DC] text-[#6B665E] hover:text-[#141413]'
+                ? 'bg-[#F5C542] border-[#141413] text-[#141413] font-bold shadow-[1.5px_1.5px_0px_#141413]'
+                : 'bg-[#0D47A1]/80 border-white/30 text-white/90 hover:bg-white/20 hover:text-white'
             }`}
           >
             <RotateCcw className="w-3 h-3" />

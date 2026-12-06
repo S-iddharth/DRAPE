@@ -16,7 +16,8 @@ interface DrapeBlueprintProps {
 }
 
 /**
- * High-Precision 2D Anatomical Seam Overlay Blueprint (40% Side-by-Side Companion to 3D Fit Model):
+ * High-Precision 2D Anatomical Seam Overlay Blueprint rendered directly on the
+ * #1565C0 Blue Cutting-Mat background:
  * Directly visualizes body frame vs. garment silhouette, migrating curved armhole seams,
  * and gravity-draped sleeves across sizes XS–XXL.
  */
@@ -220,23 +221,22 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
     : Math.min(gSeamTopRightX, gArmpitRightX) - 5.5;
   const seamCtrlRightY = seamCtrlLeftY;
 
-  // Color of the Migrating Armhole Seam Curve & Garment Accent
-  // Bold 2.5px stroke in #7C4D34 Warm Umber (or #B91C1C Terracotta when tight)
+  // High-contrast cyanotype/blueprint colors straight on the #1565C0 Blue Cutting-Mat
   const armholeSeamColor =
-    isTightRestrictive || isShoulderPinched ? '#B91C1C' : '#7C4D34';
+    isTightRestrictive || isShoulderPinched ? '#FF7A7A' : '#F5C542';
 
   const garmentFillColor = isTightRestrictive
-    ? 'rgba(185, 28, 28, 0.10)'
+    ? 'rgba(255, 122, 122, 0.22)'
     : verdict.overall_tone === 'ideal'
-    ? 'rgba(47, 66, 52, 0.13)'
-    : 'rgba(20, 20, 19, 0.10)';
+    ? 'rgba(255, 255, 255, 0.18)'
+    : 'rgba(255, 255, 255, 0.14)';
 
-  const garmentStrokeColor = isTightRestrictive ? '#B91C1C' : '#1C1C1B';
+  const garmentStrokeColor = isTightRestrictive ? '#FF8A8A' : '#FFFFFF';
   const hemAccentColor = isTightRestrictive
-    ? '#B91C1C'
+    ? '#FF7A7A'
     : verdict.overall_tone === 'ideal'
-    ? '#166534'
-    : '#7C4D34';
+    ? '#4ADE80'
+    : '#F5C542';
 
   // Complete continuous garment contour path (with smooth shoulder roll over the deltoid on drop-shoulder sizes)
   const gNeckHalfW = uNeckHalfW + 3.2;
@@ -257,7 +257,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
     Z
   `;
 
-  // Tightly crop the SVG viewBox around the upper-body + garment + callouts so the drawing fills ~85% of the card
+  // Tightly crop the SVG viewBox around the upper-body + garment + callouts so the drawing fills ~85% of the stage
   const viewBoxMinX = 48;
   const viewBoxMinY = 8;
   const viewBoxWidth = 258;
@@ -295,23 +295,23 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
 
   return (
     <div
-      className="w-full h-full bg-[#F3F0EA] border border-[#E7E3DC] p-3.5 select-none flex flex-col justify-between space-y-2"
+      className="w-full h-full bg-transparent px-2 py-2 select-none flex flex-col justify-between space-y-2.5 text-white"
       data-testid="drape-blueprint-container"
     >
-      {/* Header + Tiny Ultra-Clean 3-Item Legend (Body · Cloth · Armhole Seam) */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-[#E7E3DC]">
-        <span className="text-[11px] uppercase tracking-widest text-[#141413] font-bold">
+      {/* Header + Tiny Ultra-Clean 3-Item Legend (Body · Cloth · Armhole Seam) directly on the Blue Mat */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-white/25">
+        <span className="text-[11px] font-mono-tabular uppercase tracking-widest text-white font-bold">
           2D BLUEPRINT · {verdict.size}
           {verdict.size === recommendedSize ? ' (BEST)' : ''}
         </span>
 
-        <div className="flex flex-wrap items-center gap-2 text-[9.5px] uppercase tracking-wider text-[#6B665E]">
+        <div className="flex flex-wrap items-center gap-2.5 text-[9.5px] font-mono-tabular uppercase tracking-wider text-white/85">
           <span className="inline-flex items-center gap-1">
-            <span className="inline-block w-2.5 h-0.5 border-b border-dashed border-[#6B665E]" />
+            <span className="inline-block w-3 h-0.5 border-b border-dashed border-[#BAE6FD]" />
             Body
           </span>
-          <span className="inline-flex items-center gap-1 text-[#141413] font-semibold">
-            <span className="inline-block w-2.5 h-0.5 bg-[#141413]" />
+          <span className="inline-flex items-center gap-1 text-white font-bold">
+            <span className="inline-block w-3 h-0.5 bg-white" />
             Cloth
           </span>
           <span
@@ -319,7 +319,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
             style={{ color: armholeSeamColor }}
           >
             <span
-              className="inline-block w-2.5 h-0.5"
+              className="inline-block w-3 h-0.5"
               style={{ backgroundColor: armholeSeamColor }}
             />
             Armhole Seam
@@ -327,21 +327,21 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
         </div>
       </div>
 
-      {/* Architectural Front-View Anatomical Seam Overlay Canvas (Scaled to ~85% of container) */}
-      <div className="w-full flex-1 min-h-[290px] sm:min-h-[320px] flex items-center justify-center bg-[#FAF9F6] border border-[#E7E3DC] p-1 overflow-hidden">
+      {/* Architectural Front-View Anatomical Seam Overlay Canvas directly on the Blue Cutting-Mat */}
+      <div className="w-full flex-1 min-h-[295px] sm:min-h-[330px] flex items-center justify-center bg-transparent p-1 overflow-hidden">
         <svg
           viewBox={`${viewBoxMinX} ${viewBoxMinY} ${viewBoxWidth} ${viewBoxHeight}`}
-          className="w-full h-full max-h-[325px]"
+          className="w-full h-full max-h-[340px]"
           preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label={`2D anatomical seam overlay comparing your body frame with size ${verdict.size}`}
         >
-          {/* Distinct Dark Belt-Line Datum (#3A3530) with label cleanly to the left (zero overlap) */}
+          {/* Distinct White Belt-Line Datum (#FFFFFF) with label cleanly to the left (zero overlap) */}
           <text
             x={beltLineStartX - 4}
             y={beltY + 4}
             textAnchor="end"
-            fill="#3A3530"
+            fill="#FFFFFF"
             fontSize="13"
             fontWeight="700"
             letterSpacing="0.04em"
@@ -353,13 +353,13 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
             y1={beltY}
             x2={beltLineEndX}
             y2={beltY}
-            stroke="#3A3530"
-            strokeWidth="1.5"
+            stroke="#FFFFFF"
+            strokeWidth="1.6"
             strokeDasharray="4 3"
           />
 
           {/* ================================================================= */}
-          {/* LAYER 1: ANATOMICAL HUMAN BODY (Subtle Dashed Warm-Slate Outline) */}
+          {/* LAYER 1: ANATOMICAL HUMAN BODY (Crisp Dashed Cyan-White Outline)  */}
           {/* ================================================================= */}
           <g id="user-body-outline">
             {/* Neck & collarbone base */}
@@ -371,8 +371,8 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                 L ${cx + uNeckHalfW} ${neckY - 12}
               `}
               fill="none"
-              stroke="#7A7369"
-              strokeWidth="1.4"
+              stroke="#BAE6FD"
+              strokeWidth="1.45"
               strokeDasharray="3 2.5"
             />
 
@@ -395,19 +395,20 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                 Q ${cx + uBeltHalfW} ${beltY} ${cx + uHipHalfW} ${hipY}
               `}
               fill="none"
-              stroke="#7A7369"
-              strokeWidth="1.5"
+              stroke="#BAE6FD"
+              strokeWidth="1.55"
               strokeDasharray="3.5 2.5"
             />
 
-            {/* Anatomical Arm Center Axis Lines (~28° downward from vertical) */}
+            {/* Anatomical Arm Center Axis Lines */}
             <line
               x1={uShLeftX}
               y1={shoulderY}
               x2={uWristLeftX}
               y2={uWristLeftY}
-              stroke="#8C8275"
-              strokeWidth="1.15"
+              stroke="#BAE6FD"
+              strokeOpacity="0.8"
+              strokeWidth="1.2"
               strokeDasharray="2.5 2.5"
             />
             <line
@@ -415,8 +416,9 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
               y1={shoulderY}
               x2={uWristRightX}
               y2={uWristRightY}
-              stroke="#8C8275"
-              strokeWidth="1.15"
+              stroke="#BAE6FD"
+              strokeOpacity="0.8"
+              strokeWidth="1.2"
               strokeDasharray="2.5 2.5"
             />
 
@@ -425,17 +427,17 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
               cx={uWristLeftX}
               cy={uWristLeftY}
               r="2.8"
-              fill="#FFFFFF"
-              stroke="#7C4D34"
-              strokeWidth="1.5"
+              fill="#1565C0"
+              stroke="#F5C542"
+              strokeWidth="1.6"
             />
             <circle
               cx={uWristRightX}
               cy={uWristRightY}
               r="2.8"
-              fill="#FFFFFF"
-              stroke="#7C4D34"
-              strokeWidth="1.5"
+              fill="#1565C0"
+              stroke="#F5C542"
+              strokeWidth="1.6"
             />
           </g>
 
@@ -443,12 +445,12 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
           {/* LAYER 2: GARMENT SILHOUETTE + MIGRATING CURVED ARMHOLE SEAM       */}
           {/* ================================================================= */}
           <g id="garment-silhouette-overlay">
-            {/* Semi-Translucent Garment Fill + Crisp Solid Contour */}
+            {/* Semi-Translucent Garment Fill + Crisp Solid White Blueprint Contour */}
             <path
               d={garmentContourPath}
               fill={garmentFillColor}
               stroke={garmentStrokeColor}
-              strokeWidth="2.1"
+              strokeWidth="2.2"
               strokeLinejoin="round"
             />
 
@@ -460,17 +462,17 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                 x2={cx}
                 y2={gHemY}
                 stroke={garmentStrokeColor}
-                strokeWidth="1.2"
+                strokeWidth="1.3"
               />
             )}
 
-            {/* Bold, Unmistakable MIGRATING ARMHOLE SEAM CURVES (2.5px stroke in #7C4D34 Umber / #B91C1C when tight) */}
+            {/* Bold, Unmistakable MIGRATING ARMHOLE SEAM CURVES (2.6px stroke in #F5C542 Gold / #FF7A7A when tight) */}
             <path
               id="left-armhole-seam-curve"
               d={`M ${gSeamTopLeftX} ${gSeamTopLeftY} Q ${seamCtrlLeftX} ${seamCtrlLeftY} ${gArmpitLeftX} ${gArmpitY}`}
               fill="none"
               stroke={armholeSeamColor}
-              strokeWidth="2.5"
+              strokeWidth="2.6"
               strokeLinecap="round"
             />
             <path
@@ -478,7 +480,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
               d={`M ${gSeamTopRightX} ${gSeamTopRightY} Q ${seamCtrlRightX} ${seamCtrlRightY} ${gArmpitRightX} ${gArmpitY}`}
               fill="none"
               stroke={armholeSeamColor}
-              strokeWidth="2.5"
+              strokeWidth="2.6"
               strokeLinecap="round"
             />
 
@@ -486,19 +488,19 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
             <circle
               cx={gSeamTopLeftX}
               cy={gSeamTopLeftY}
-              r="2.8"
+              r="3.0"
               fill={armholeSeamColor}
             />
             <circle
               cx={gSeamTopRightX}
               cy={gSeamTopRightY}
-              r="2.8"
+              r="3.0"
               fill={armholeSeamColor}
             />
 
-            {/* Horizontal Terracotta Pull Lines Across Chest When Physically Tight */}
+            {/* Horizontal Pull Lines Across Chest When Physically Tight */}
             {isTightRestrictive && (
-              <g stroke="#B91C1C" strokeWidth="1.25" strokeDasharray="3 2">
+              <g stroke="#FF7A7A" strokeWidth="1.35" strokeDasharray="3 2">
                 <line
                   x1={cx - gChestHalfW + 6}
                   y1={armpitBodyY + 4}
@@ -521,7 +523,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
               x2={cx + gHemHalfW}
               y2={gHemY}
               stroke={hemAccentColor}
-              strokeWidth="2.6"
+              strokeWidth="2.8"
             />
           </g>
 
@@ -533,18 +535,18 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
             <circle
               cx={uShLeftX}
               cy={shoulderY}
-              r="3.6"
-              fill="#FAF9F6"
-              stroke="#7C4D34"
-              strokeWidth="2.0"
+              r="3.7"
+              fill="#1565C0"
+              stroke="#FFFFFF"
+              strokeWidth="2.1"
             />
             <circle
               cx={uShRightX}
               cy={shoulderY}
-              r="3.6"
-              fill="#FAF9F6"
-              stroke="#7C4D34"
-              strokeWidth="2.0"
+              r="3.7"
+              fill="#1565C0"
+              stroke="#FFFFFF"
+              strokeWidth="2.1"
             />
 
             {/* Crisp Upper-Right Callout Label with Thin Leader Tick (Never collides with arm outline) */}
@@ -553,7 +555,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                 points={`${leaderStartX},${leaderStartY} ${leaderElbowX},${leaderElbowY} ${Math.max(leaderEndX, 266)},${leaderElbowY}`}
                 fill="none"
                 stroke={armholeSeamColor}
-                strokeWidth="1.35"
+                strokeWidth="1.45"
                 strokeLinecap="round"
                 strokeLinejoin="round"
               />
@@ -573,16 +575,16 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
         </svg>
       </div>
 
-      {/* Bottom Technical Summary Stacked Cleanly on Two Rows (Zero Collision) */}
-      <div className="space-y-1 pt-1 border-t border-[#E7E3DC] text-[10px]">
+      {/* Bottom Technical Summary Stacked Cleanly on Two Rows Directly on the Blue Mat */}
+      <div className="space-y-1.5 pt-2 border-t border-white/25 text-[10.5px]">
         <div className="flex items-center justify-between gap-2">
-          <span className="uppercase tracking-wider text-[#6B665E] font-semibold">
+          <span className="font-mono-tabular uppercase tracking-wider text-white/80 font-semibold">
             Hem Landing
           </span>
           <span
-            className="font-semibold text-right"
+            className="font-bold text-right"
             style={{
-              color: isTightRestrictive ? '#B91C1C' : '#141413',
+              color: isTightRestrictive ? '#FF8A8A' : '#FFFFFF',
             }}
             data-testid="blueprint-hem-label"
           >
@@ -590,11 +592,11 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">
-          <span className="uppercase tracking-wider text-[#6B665E] font-semibold">
+          <span className="font-mono-tabular uppercase tracking-wider text-white/80 font-semibold">
             Armhole Seam
           </span>
           <span
-            className="font-mono-tabular font-semibold text-right"
+            className="font-mono-tabular font-bold text-right"
             style={{ color: armholeSeamColor }}
           >
             {formatMeasure(verdict.shoulder_drop_per_side_cm, unit, {

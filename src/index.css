@@ -2,15 +2,20 @@
 
 @layer base {
   :root {
+    --font-serif: 'Fraunces', Georgia, Cambria, serif;
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: 'JetBrains Mono', monospace;
   }
 
   body {
     font-family: var(--font-sans);
-    background-color: #FAF9F6;
+    background-color: #FBF9F5;
     color: #141413;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  .font-serif-editorial {
+    font-family: var(--font-serif);
   }
 
   .font-mono-tabular {
@@ -21,4 +26,60 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+@keyframes tailorPageUnfold {
+  0% {
+    opacity: 0.25;
+    transform: perspective(1400px) rotateY(-28deg) translateX(-10px) scale(0.96);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(3deg) translateX(0px) scale(1.005);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) translateX(0px) scale(1);
+  }
+}
+
+@keyframes tailorCoverLeafSwing {
+  0% {
+    opacity: 0.96;
+    transform: perspective(1400px) rotateY(0deg);
+  }
+  75% {
+    opacity: 0.55;
+    transform: perspective(1400px) rotateY(-95deg);
+  }
+  100% {
+    opacity: 0;
+    transform: perspective(1400px) rotateY(-115deg);
+  }
+}
+
+@keyframes scanCardFlipOut {
+  0% {
+    opacity: 1;
+    transform: perspective(1400px) rotateY(0deg) scale(1);
+  }
+  100% {
+    opacity: 0.2;
+    transform: perspective(1400px) rotateY(26deg) scale(0.96);
+  }
+}
+
+.animate-tailor-page-open {
+  transform-origin: left center;
+  animation: tailorPageUnfold 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tailor-cover-leaf {
+  transform-origin: left center;
+  animation: tailorCoverLeafSwing 540ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-scan-page-turn {
+  transform-origin: left center;
+  animation: scanCardFlipOut 220ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }

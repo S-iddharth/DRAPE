@@ -189,3 +189,24 @@ export const FABRIC_SWATCH_PRESETS: ClothDesignLook[] = [
     seamColorHex: '#A68364',
   },
 ];
+
+export type DrapeScreen =
+  | 'splash'
+  | 'passport'
+  | 'scan'
+  | 'verdict'
+  | 'history'
+  | 'inspect2d'
+  | 'inspect3d';
+
+export interface DrapeHistoryItem {
+  id: string;
+  title: string;
+  timestamp: string;
+  garmentType: GarmentCategory;
+  fitStyle: FitPreference;
+  fabric: FabricOverride;
+  chartData: SizeSpec[];
+  recommendedSize: SizeLabel;
+}
+

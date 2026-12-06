@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Analytics } from '@vercel/analytics/react';
 import {
   ClothDesignLook,
+  DrapeHistoryItem,
+  DrapeScreen,
   FABRIC_SWATCH_PRESETS,
   FabricOverride,
   FitPassport,
@@ -16,15 +19,53 @@ import {
   analyzeGarmentFit,
   resolveFabricProfile,
 } from './engine/fitPhysics';
-import { GarmentInputPanel } from './components/GarmentInputPanel';
-import { FitVerdictPanel } from './components/FitVerdictPanel';
-import { FitPassportModal } from './components/FitPassportModal';
+import {
+  buildGarmentFromHistoryItem,
+  CALIBRATED_STORAGE_KEY,
+  deleteHistoryItemFromList,
+  HISTORY_STORAGE_KEY,
+  renameHistoryItemInList,
+  resolveInitialScreen,
+  upsertHistoryItem,
+} from './engine/historyStorage';
+import { TailorBottomNav, TailorHeader } from './components/TailorShellNav';
+import { SplashScreen } from './components/SplashScreen';
+import { PassportScreen } from './components/PassportScreen';
+import { ScanHubScreen } from './components/ScanHubScreen';
+import { ClosetHistoryScreen } from './components/ClosetHistoryScreen';
+import { TailorNotebookVerdict } from './components/TailorNotebookVerdict';
+import { BlueCuttingMatStage } from './components/BlueCuttingMatStage';
 
 const PASSPORT_STORAGE_KEY = 'drape_fit_passport_v1';
 const UNIT_STORAGE_KEY = 'drape_measurement_unit_v1';
-const CALIBRATED_FLAG_STORAGE_KEY = 'drape_has_calibrated_v1';
 
 export default function App() {
+  // 1. Check first-time calibration status in localStorage
+  const [isCalibrated, setIsCalibrated] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(CALIBRATED_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  // 2. Screen state: 'splash' | 'passport' | 'scan' | 'verdict' | 'history' | 'inspect2d' | 'inspect3d'
+  const [screen, setScreen] = useState<DrapeScreen>(() => {
+    try {
+      const calibratedVal = window.localStorage.getItem(CALIBRATED_STORAGE_KEY);
+      return resolveInitialScreen(calibratedVal, window.location.search);
+    } catch {
+      return 'splash';
+    }
+  });
+
+  const [previousScreen, setPreviousScreen] = useState<DrapeScreen | null>(
+    null
+  );
+  const [, setSessionSkipped] = useState<boolean>(false);
+  const [desktopMatMode, setDesktopMatMode] = useState<'2d' | '3d'>('2d');
+
+  // 3. Fit Passport state
   const [passport, setPassport] = useState<FitPassport>(() => {
     try {
       const raw = window.localStorage.getItem(PASSPORT_STORAGE_KEY);
@@ -40,6 +81,7 @@ export default function App() {
     return DEFAULT_FIT_PASSPORT;
   });
 
+  // 4. Measurement Unit (cm | in)
   const [unit, setUnit] = useState<MeasurementUnit>(() => {
     try {
       const saved = window.localStorage.getItem(UNIT_STORAGE_KEY);
@@ -50,21 +92,26 @@ export default function App() {
     return 'cm';
   });
 
-  const [hasCalibratedProfile, setHasCalibratedProfile] = useState<boolean>(
-    () => {
-      try {
-        return (
-          window.localStorage.getItem(CALIBRATED_FLAG_STORAGE_KEY) === 'true'
-        );
-      } catch {
-        return false;
+  // 5. History / Closet state (localStorage 'drape_history', max 20 items)
+  const [history, setHistory] = useState<DrapeHistoryItem[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as DrapeHistoryItem[];
+        if (Array.isArray(parsed)) return parsed.slice(0, 20);
       }
+    } catch {
+      // default empty
     }
-  );
+    return [];
+  });
 
+  // 6. Active Garment & Scan Hub state
   const [activeGarment, setActiveGarment] = useState<GarmentSKU>(
     SAMPLE_PRESETS.oversized_tee
   );
+  const [hasLoadedChart, setHasLoadedChart] = useState<boolean>(false);
+  const [hasActiveVerdict, setHasActiveVerdict] = useState<boolean>(false);
   const [targetPreference, setTargetPreference] = useState<FitPreference>(
     SAMPLE_PRESETS.oversized_tee.default_intended_fit
   );
@@ -72,17 +119,6 @@ export default function App() {
     useState<FabricOverride>('standard');
   const [clothLook, setClothLook] = useState<ClothDesignLook>(
     FABRIC_SWATCH_PRESETS[0]
-  );
-  const [isPassportModalOpen, setIsPassportModalOpen] = useState<boolean>(
-    () => {
-      try {
-        return (
-          window.localStorage.getItem(CALIBRATED_FLAG_STORAGE_KEY) !== 'true'
-        );
-      } catch {
-        return true;
-      }
-    }
   );
 
   const effectiveGarment = useMemo<GarmentSKU>(() => {
@@ -119,23 +155,21 @@ export default function App() {
     analysis.recommended_size,
   ]);
 
-  const handleSavePassport = (updated: FitPassport) => {
-    setPassport(updated);
-    setHasCalibratedProfile(true);
-    setTargetPreference(updated.default_preference);
+  const persistHistory = (nextList: DrapeHistoryItem[]) => {
+    setHistory(nextList);
     try {
       window.localStorage.setItem(
-        PASSPORT_STORAGE_KEY,
-        JSON.stringify(updated)
+        HISTORY_STORAGE_KEY,
+        JSON.stringify(nextList)
       );
-      window.localStorage.setItem(CALIBRATED_FLAG_STORAGE_KEY, 'true');
     } catch {
-      // ignore storage quota errors
+      // ignore quota error
     }
   };
 
-  const handleSkipOnboarding = () => {
-    setIsPassportModalOpen(false);
+  const handleNavigate = (nextScreen: DrapeScreen) => {
+    setPreviousScreen(screen);
+    setScreen(nextScreen);
   };
 
   const handleToggleUnit = (nextUnit: MeasurementUnit) => {
@@ -147,221 +181,337 @@ export default function App() {
     }
   };
 
-  const handleChangeGarmentType = (nextType: GarmentCategory) => {
-    if (nextType === activeGarment.category) return;
-    if (nextType === 'shirt') {
-      setActiveGarment(SAMPLE_PRESETS.slim_oxford);
-      setTargetPreference('regular');
+  // Screen 0: Skip & explore with sample body
+  const handleSkipWithSample = () => {
+    setSessionSkipped(true);
+    setPreviousScreen('splash');
+    setScreen('scan');
+  };
+
+  // Screen 1: Save & Stamp Passport
+  const handleSaveAndStampPassport = (updated: FitPassport) => {
+    setPassport(updated);
+    setIsCalibrated(true);
+    setTargetPreference(updated.default_preference);
+    try {
+      window.localStorage.setItem(
+        PASSPORT_STORAGE_KEY,
+        JSON.stringify(updated)
+      );
+      window.localStorage.setItem(CALIBRATED_STORAGE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+
+    if (previousScreen === 'verdict' && hasActiveVerdict) {
+      setScreen('verdict');
     } else {
-      setActiveGarment(SAMPLE_PRESETS.oversized_tee);
-      setTargetPreference('oversized');
+      setScreen('scan');
     }
   };
 
-  const handleApplyPreset = (presetKey: 'oversized_tee' | 'slim_oxford') => {
+  // Screen 2: Scan Hub chart handlers
+  const handleChangeGarmentType = (nextType: GarmentCategory) => {
+    if (nextType === activeGarment.category) return;
+    setActiveGarment((prev) => ({
+      ...prev,
+      category: nextType,
+      sleeve_style: nextType === 'shirt' ? 'full-sleeve' : 'half-sleeve',
+    }));
+  };
+
+  const handleApplySamplePreset = (
+    presetKey: 'oversized_tee' | 'slim_oxford'
+  ) => {
     const preset = SAMPLE_PRESETS[presetKey];
     setActiveGarment(preset);
     setTargetPreference(preset.default_intended_fit);
     setFabricOverride('standard');
+    setHasLoadedChart(true);
   };
 
-  const handleUpdateSizeChart = (
+  const handleLoadSizeChart = (
     sizes: SizeSpec[],
     title?: string,
+    category?: GarmentCategory,
+    intendedFit?: FitPreference,
     explicitSize?: SizeLabel
   ) => {
-    setActiveGarment((prev) => ({
-      ...prev,
-      id: `custom-${prev.category}`,
-      title: title || prev.title,
-      sizes,
-    }));
+    setActiveGarment((prev) => {
+      const nextCat = category ?? prev.category;
+      return {
+        ...prev,
+        id: `chart-${Date.now()}`,
+        title: title || prev.title,
+        category: nextCat,
+        sleeve_style: nextCat === 'shirt' ? 'full-sleeve' : 'half-sleeve',
+        sizes,
+      };
+    });
+    if (intendedFit) {
+      setTargetPreference(intendedFit);
+    }
     if (explicitSize) {
       setSelectedSize(explicitSize);
     }
+    setHasLoadedChart(true);
   };
 
+  const handleClearChart = () => {
+    setHasLoadedChart(false);
+    setHasActiveVerdict(false);
+  };
+
+  // Screen 2 -> Screen 3: Get my Size (auto-saves to localStorage 'drape_history')
+  const handleGetMySize = () => {
+    if (!hasLoadedChart) return;
+    const itemId =
+      activeGarment.id.startsWith('sample-') ||
+      activeGarment.id.startsWith('saved-')
+        ? `${activeGarment.id}-${targetPreference}-${fabricOverride}`
+        : activeGarment.id;
+
+    const freshAnalysis = analyzeGarmentFit(
+      effectiveGarment,
+      passport,
+      targetPreference,
+      unit
+    );
+
+    const newEntry: DrapeHistoryItem = {
+      id: itemId,
+      title: activeGarment.title,
+      timestamp: new Date().toISOString(),
+      garmentType: activeGarment.category,
+      fitStyle: targetPreference,
+      fabric: fabricOverride,
+      chartData: activeGarment.sizes,
+      recommendedSize: freshAnalysis.recommended_size,
+    };
+
+    const nextHistory = upsertHistoryItem(history, newEntry);
+    persistHistory(nextHistory);
+    setHasActiveVerdict(true);
+    setPreviousScreen('scan');
+    setScreen('verdict');
+  };
+
+  // Rename active garment on Screen 3 (syncs to history as well)
+  const handleRenameCurrentGarment = (nextTitle: string) => {
+    setActiveGarment((prev) => ({ ...prev, title: nextTitle }));
+    if (history.length > 0) {
+      const targetId = history[0].id;
+      const updated = renameHistoryItemInList(history, targetId, nextTitle);
+      persistHistory(updated);
+    }
+  };
+
+  // Screen 4: Closet / History item actions
+  const handleSelectHistoryItem = (item: DrapeHistoryItem) => {
+    const restoredGarment = buildGarmentFromHistoryItem(item);
+    setActiveGarment(restoredGarment);
+    setTargetPreference(item.fitStyle);
+    setFabricOverride(item.fabric);
+    setHasLoadedChart(true);
+    setHasActiveVerdict(true);
+    setPreviousScreen('history');
+    setScreen('verdict');
+  };
+
+  const handleRenameHistoryItem = (id: string, nextTitle: string) => {
+    const updated = renameHistoryItemInList(history, id, nextTitle);
+    persistHistory(updated);
+    if (
+      activeGarment.id === id ||
+      activeGarment.id === `saved-${id}`
+    ) {
+      setActiveGarment((prev) => ({ ...prev, title: nextTitle }));
+    }
+  };
+
+  const handleDeleteHistoryItem = (id: string) => {
+    const updated = deleteHistoryItemFromList(history, id);
+    persistHistory(updated);
+  };
+
+  // Header & Bottom Nav shown on Screens 1, 2, 3, 4; hidden on 0, 5, 6
+  const showGlobalChrome =
+    screen === 'passport' ||
+    screen === 'scan' ||
+    screen === 'verdict' ||
+    screen === 'history';
+
   return (
-    <div className="min-h-screen bg-[#FAF9F6] text-[#141413] flex flex-col justify-between">
-      {/* MINIMAL TOP HEADER (Warm Luxury-Atelier Palette) */}
-      <header className="flex items-center justify-between gap-4 px-4 sm:px-8 py-4 border-b border-[#E7E3DC] bg-white">
-        {/* Left: DRAPE wordmark + subtle label FIT VERDICT ENGINE */}
-        <div className="flex items-baseline gap-3">
-          <a
-            href="#top"
-            onClick={(e) => {
-              e.preventDefault();
-              handleApplyPreset('oversized_tee');
-            }}
-            className="text-xl font-bold tracking-tight text-[#141413] whitespace-nowrap shrink-0"
-          >
-            DRAPE
-          </a>
-          <span className="text-[11px] uppercase tracking-widest text-[#7C4D34] font-semibold whitespace-nowrap">
-            FIT VERDICT ENGINE
-          </span>
-        </div>
-
-        {/* Right: CM / IN toggle (Warm Stone active pill) + compact My Fit Profile primary button */}
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
-          <div
-            className="inline-flex border border-[#E7E3DC] bg-[#F3F0EA] p-0.5 gap-0.5"
-            role="group"
-            aria-label="Toggle centimeters or inches"
-          >
-            <button
-              type="button"
-              onClick={() => handleToggleUnit('cm')}
-              className={`px-2.5 py-1.5 text-[11px] font-mono-tabular border transition-colors whitespace-nowrap shrink-0 ${
-                unit === 'cm'
-                  ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                  : 'border-transparent text-[#6B665E] font-semibold hover:text-[#141413]'
-              }`}
-            >
-              CM
-            </button>
-            <button
-              type="button"
-              onClick={() => handleToggleUnit('in')}
-              className={`px-2.5 py-1.5 text-[11px] font-mono-tabular border transition-colors whitespace-nowrap shrink-0 ${
-                unit === 'in'
-                  ? 'bg-[#F0EBE3] border-[#6E4730] text-[#141413] font-bold'
-                  : 'border-transparent text-[#6B665E] font-semibold hover:text-[#141413]'
-              }`}
-            >
-              IN
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setIsPassportModalOpen(true)}
-            data-testid="header-profile-pill"
-            className="px-3.5 py-2 text-xs font-semibold text-white bg-[#141413] hover:bg-black/85 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
-          >
-            {hasCalibratedProfile ? (
-              <>
-                <span
-                  className="w-2 h-2 rounded-full bg-[#22C55E] shrink-0"
-                  aria-hidden="true"
-                />
-                <span>
-                  Your Fit ·{' '}
-                  <span className="font-mono-tabular">
-                    {passport.height_cm}cm
-                  </span>{' '}
-                  · Edit
-                </span>
-              </>
-            ) : (
-              <>
-                <span
-                  className="w-2 h-2 rounded-full bg-[#F59E0B] shrink-0"
-                  aria-hidden="true"
-                />
-                <span>Set Your Fit (15s)</span>
-              </>
-            )}
-          </button>
-        </div>
-      </header>
-
-      {/* SAMPLE-BODY SAFEGUARD BANNER (Visible only when user skips onboarding / !hasCalibratedProfile) */}
-      {!hasCalibratedProfile && (
-        <div
-          className="bg-[#F0EBE3] border-b border-[#E7E3DC] px-4 sm:px-8 py-2.5"
-          data-testid="sample-body-safeguard-banner"
-        >
-          <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2.5 text-xs">
-            <div className="flex items-center gap-2 text-[#141413]">
-              <span
-                className="w-2 h-2 rounded-full bg-[#B45309] shrink-0"
-                aria-hidden="true"
-              />
-              <span>
-                <strong className="font-semibold">
-                  Showing fit for a sample 180cm body
-                </strong>{' '}
-                · Your results will differ.
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIsPassportModalOpen(true)}
-              data-testid="banner-set-measurements-btn"
-              className="px-3 py-1 bg-[#141413] text-white text-[11px] font-semibold uppercase tracking-widest hover:bg-black/85 transition-colors whitespace-nowrap shrink-0"
-            >
-              Set My Measurements (15s)
-            </button>
-          </div>
-        </div>
+    <div className="min-h-screen bg-[#FBF9F5] text-[#141413] flex flex-col">
+      {showGlobalChrome && (
+        <TailorHeader
+          unit={unit}
+          onToggleUnit={handleToggleUnit}
+          passport={passport}
+          isCalibrated={isCalibrated}
+          onNavigate={handleNavigate}
+        />
       )}
 
-      {/* MAIN 2-COLUMN FIT UTILITY HERO EXPERIENCE */}
-      <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-8 py-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Panel (6 Cols): Check Any T-Shirt or Shirt */}
-          <div className="lg:col-span-6">
-            <GarmentInputPanel
-              garment={effectiveGarment}
-              garmentType={effectiveGarment.category}
-              onChangeGarmentType={handleChangeGarmentType}
-              targetPreference={targetPreference}
-              onChangeTargetPreference={setTargetPreference}
-              fabricOverride={fabricOverride}
-              onChangeFabricOverride={setFabricOverride}
-              onUpdateSizeChart={handleUpdateSizeChart}
-              onApplyPreset={handleApplyPreset}
-              unit={unit}
-            />
-          </div>
+      <main className="flex-1">
+        {/* SCREEN 0 — SPLASH */}
+        {screen === 'splash' && (
+          <SplashScreen
+            onGetStarted={() => handleNavigate('passport')}
+            onSkipWithSample={handleSkipWithSample}
+          />
+        )}
 
-          {/* Right Panel (6 Cols): The 3-Second Fit Verdict + Side-by-Side 3D (60%) & 2D (40%) */}
-          <div className="lg:col-span-6 lg:sticky lg:top-6">
-            <FitVerdictPanel
+        {/* SCREEN 1 — PHYSICAL FIT PASSPORT */}
+        {screen === 'passport' && (
+          <PassportScreen
+            passport={passport}
+            isReturningUser={
+              isCalibrated ||
+              previousScreen === 'scan' ||
+              previousScreen === 'verdict' ||
+              previousScreen === 'history'
+            }
+            unit={unit}
+            onSaveAndStampPassport={handleSaveAndStampPassport}
+          />
+        )}
+
+        {/* SCREEN 2 — SCAN HUB */}
+        {screen === 'scan' && (
+          <ScanHubScreen
+            garment={effectiveGarment}
+            hasLoadedChart={hasLoadedChart}
+            garmentType={effectiveGarment.category}
+            onChangeGarmentType={handleChangeGarmentType}
+            targetPreference={targetPreference}
+            onChangeTargetPreference={setTargetPreference}
+            fabricOverride={fabricOverride}
+            onChangeFabricOverride={setFabricOverride}
+            onLoadSizeChart={handleLoadSizeChart}
+            onApplySamplePreset={handleApplySamplePreset}
+            onClearChart={handleClearChart}
+            onGetMySize={handleGetMySize}
+            unit={unit}
+          />
+        )}
+
+        {/* SCREEN 3 — TAILOR'S NOTEBOOK VERDICT (+ DESKTOP STICKY 45%/55% SPLIT) */}
+        {screen === 'verdict' && (
+          <div
+            className="max-w-lg min-[900px]:max-w-6xl mx-auto px-4 pt-5 pb-24"
+            data-testid="verdict-screen"
+          >
+            <div className="min-[900px]:grid min-[900px]:grid-cols-12 min-[900px]:gap-6 min-[900px]:items-start">
+              {/* Left 45% (5 of 12 cols on desktop): Screen 3 Tailor's Notebook */}
+              <div className="min-[900px]:col-span-5">
+                <TailorNotebookVerdict
+                  passport={passport}
+                  isCalibrated={isCalibrated}
+                  garment={effectiveGarment}
+                  targetPreference={targetPreference}
+                  onChangeTargetPreference={setTargetPreference}
+                  selectedSize={selectedSize}
+                  onSelectSize={setSelectedSize}
+                  analysis={analysis}
+                  unit={unit}
+                  onEditChart={() => handleNavigate('scan')}
+                  onStartNewCheck={() => {
+                    handleClearChart();
+                    handleNavigate('scan');
+                  }}
+                  onRenameGarmentTitle={handleRenameCurrentGarment}
+                  onOpenPassportCalibration={() => handleNavigate('passport')}
+                  onSeeIn2D={() => {
+                    setDesktopMatMode('2d');
+                    handleNavigate('inspect2d');
+                  }}
+                  onSeeIn3D={() => {
+                    setDesktopMatMode('3d');
+                    handleNavigate('inspect3d');
+                  }}
+                />
+              </div>
+
+              {/* Right 55% (7 of 12 cols on desktop): Sticky Blue Cutting-Mat Stage (5 & 6) */}
+              <div
+                className="hidden min-[900px]:block min-[900px]:col-span-7 min-[900px]:sticky min-[900px]:top-6"
+                data-testid="desktop-sticky-cutting-mat"
+              >
+                <BlueCuttingMatStage
+                  mode={desktopMatMode}
+                  onChangeMode={setDesktopMatMode}
+                  passport={passport}
+                  garment={effectiveGarment}
+                  selectedSize={selectedSize}
+                  onSelectSize={setSelectedSize}
+                  analysis={analysis}
+                  unit={unit}
+                  clothLook={clothLook}
+                  onChangeClothLook={setClothLook}
+                  isStandaloneScreen={false}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SCREENS 5 & 6 — STANDALONE BLUE CUTTING-MAT INSPECTION (2D BLUEPRINT & 3D MODEL) */}
+        {(screen === 'inspect2d' || screen === 'inspect3d') && (
+          <div
+            className="max-w-lg mx-auto px-3 py-4"
+            data-testid={
+              screen === 'inspect2d' ? 'inspect-2d-screen' : 'inspect-3d-screen'
+            }
+          >
+            <BlueCuttingMatStage
+              mode={screen === 'inspect2d' ? '2d' : '3d'}
+              onChangeMode={(nextMode) => {
+                setDesktopMatMode(nextMode);
+                handleNavigate(nextMode === '2d' ? 'inspect2d' : 'inspect3d');
+              }}
               passport={passport}
               garment={effectiveGarment}
-              targetPreference={targetPreference}
               selectedSize={selectedSize}
               onSelectSize={setSelectedSize}
               analysis={analysis}
               unit={unit}
               clothLook={clothLook}
               onChangeClothLook={setClothLook}
+              isStandaloneScreen={true}
+              onBackToVerdict={() => handleNavigate('verdict')}
             />
           </div>
-        </div>
+        )}
+
+        {/* SCREEN 4 — CLOSET / HISTORY */}
+        {screen === 'history' && (
+          <ClosetHistoryScreen
+            history={history}
+            passport={passport}
+            unit={unit}
+            onSelectHistoryItem={handleSelectHistoryItem}
+            onRenameHistoryItem={handleRenameHistoryItem}
+            onDeleteHistoryItem={handleDeleteHistoryItem}
+            onStartNewCheck={() => {
+              setHasActiveVerdict(false);
+              handleNavigate('scan');
+            }}
+          />
+        )}
       </main>
 
-      {/* QUIET UTILITY FOOTER */}
-      <footer className="border-t border-[#E7E3DC] bg-white px-4 sm:px-8 py-5 mt-10 text-xs text-[#6B665E]">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          <p>
-            DRAPE Fit Verdict Engine · Deterministic Tailoring Physics &amp;
-            Parametric 3D Drape for T-Shirts &amp; Shirts
-          </p>
-          <button
-            type="button"
-            onClick={() => setIsPassportModalOpen(true)}
-            className="text-[#7C4D34] hover:text-[#141413] underline underline-offset-4 font-semibold"
-          >
-            Edit Fit Passport (
-            {passport.tier === 2 ? 'Calibrated Profile' : 'Estimated Profile'})
-          </button>
-        </div>
-      </footer>
+      {showGlobalChrome && (
+        <TailorBottomNav
+          currentScreen={screen}
+          hasActiveVerdict={hasActiveVerdict}
+          isTier2Calibrated={isCalibrated && passport.tier >= 2}
+          historyCount={history.length}
+          onNavigate={handleNavigate}
+        />
+      )}
 
-      {/* FIT PASSPORT CALIBRATION MODAL */}
-      <FitPassportModal
-        isOpen={isPassportModalOpen}
-        onClose={() => setIsPassportModalOpen(false)}
-        onSkipOnboarding={handleSkipOnboarding}
-        hasCalibratedProfile={hasCalibratedProfile}
-        passport={passport}
-        onSavePassport={handleSavePassport}
-        unit={unit}
-        onToggleUnit={handleToggleUnit}
-      />
+      <Analytics />
     </div>
   );
 }
