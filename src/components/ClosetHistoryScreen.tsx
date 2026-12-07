@@ -3,13 +3,16 @@ import {
   DrapeHistoryItem,
   FitPassport,
   MeasurementUnit,
+  WomenBodyProfile,
 } from '../types/fit';
 import { recalculateHistoryItemForPassport } from '../engine/historyStorage';
+import { KurtiTunicIcon } from './KurtiTunicIcon';
 import { Check, Pencil, Plus, Trash2, X } from 'lucide-react';
 
 interface ClosetHistoryScreenProps {
   history: DrapeHistoryItem[];
   passport: FitPassport;
+  womenProfile: WomenBodyProfile;
   unit: MeasurementUnit;
   onSelectHistoryItem: (item: DrapeHistoryItem) => void;
   onRenameHistoryItem: (id: string, nextTitle: string) => void;
@@ -20,6 +23,7 @@ interface ClosetHistoryScreenProps {
 export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
   history,
   passport,
+  womenProfile,
   unit,
   onSelectHistoryItem,
   onRenameHistoryItem,
@@ -137,7 +141,6 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
               }}
               aria-hidden="true"
             >
-              {/* Subtle vertical cedar paneling lines inside upper alcove */}
               <div
                 className="absolute inset-0 opacity-25"
                 style={{
@@ -149,7 +152,6 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
               {/* Left & Right Brass Rod Wall Sockets */}
               <div className="relative z-10 mt-3.5 flex items-center">
                 <div className="w-2.5 h-4 bg-[#8A5A2B] border-r border-y border-[#141413] rounded-r-xs" />
-                {/* Horizontal Polished Brass Wardrobe Hanging Rod */}
                 <div
                   className="flex-1 h-2 border-y border-[#141413]"
                   style={{
@@ -186,14 +188,12 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                         viewBox="0 0 44 34"
                         className="w-11 h-8 overflow-visible"
                       >
-                        {/* Brass hook */}
                         <path
                           d="M22 0 C22 -4, 26 -4, 25 -1 C24 1, 22 2, 22 4"
                           fill="none"
                           stroke="#141413"
                           strokeWidth="1.4"
                         />
-                        {/* Wooden hanger bar */}
                         <path
                           d="M6 13 L22 4 L38 13 Z"
                           fill="#8D552E"
@@ -201,7 +201,6 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                           strokeWidth="1.4"
                           strokeLinejoin="round"
                         />
-                        {/* Draped garment shoulders peeking on the hanger */}
                         {history.length > 0 && (
                           <path
                             d="M4 13 L15 8 C19 11, 25 11, 29 8 L40 13 L42 33 L2 33 Z"
@@ -280,7 +279,7 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                   data-testid="empty-closet-cta"
                   className="px-7 py-2.5 rounded-full bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] font-serif-editorial font-bold text-xs tracking-wide shadow-[2.5px_2.5px_0px_#141413] hover:translate-y-[-1px] transition-all cursor-pointer"
                 >
-                  Check Your First Shirt
+                  Check Your First Garment
                 </button>
               </div>
             ) : (
@@ -290,9 +289,18 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
               >
                 {history.map((item, index) => {
                   const { freshRecommendedSize } =
-                    recalculateHistoryItemForPassport(item, passport, unit);
+                    recalculateHistoryItemForPassport(
+                      item,
+                      passport,
+                      unit,
+                      womenProfile
+                    );
                   const formattedDate = formatShortDate(item.timestamp);
                   const isEditing = editingId === item.id;
+                  const isWomenItem = item.fitMode === 'womens';
+                  const displayedStyle = isWomenItem
+                    ? item.womenFitStyle ?? 'regular'
+                    : item.fitStyle;
 
                   return (
                     <div
@@ -300,7 +308,6 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                       data-testid={`history-row-${item.id}`}
                       className="relative px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3.5 hover:bg-[#F4EFE4] transition-colors group"
                     >
-                      {/* Subtle Wooden Shelf Edge Accent Along Bottom of Each Ruled Row */}
                       <div
                         className="absolute bottom-0 left-0 right-0 h-[2px] bg-[#6E4427]/35 pointer-events-none"
                         aria-hidden="true"
@@ -309,7 +316,7 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                       {isEditing ? (
                         <div className="flex-1 flex items-center gap-3.5 min-w-0">
                           <div className="w-12 h-12 rounded-full bg-[#DDD7CA] border-[1.5px] border-[#141413]/40 flex items-center justify-center shrink-0">
-                            {renderGarmentIcon(item.garmentType)}
+                            {renderHistoryGarmentIcon(item)}
                           </div>
 
                           <form
@@ -343,14 +350,17 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                         </div>
                       ) : (
                         <>
-                          {/* Left Circular Garment Thumbnail + Center Title & Verdict Pill (matching Frame 4) */}
+                          {/* Left Circular Garment Thumbnail + Center Title & Verdict Pill */}
                           <button
                             type="button"
                             onClick={() => onSelectHistoryItem(item)}
                             className="flex-1 flex items-center gap-3.5 min-w-0 text-left cursor-pointer"
                           >
-                            <div className="relative w-12 h-12 rounded-full bg-[#DDD7CA] border-[1.5px] border-[#141413]/45 flex items-center justify-center shrink-0 group-hover:bg-[#F5C542] group-hover:border-[#141413] transition-colors shadow-2xs">
-                              {renderGarmentIcon(item.garmentType)}
+                            <div
+                              data-testid={`history-icon-${item.id}`}
+                              className="relative w-12 h-12 rounded-full bg-[#DDD7CA] border-[1.5px] border-[#141413]/45 flex items-center justify-center shrink-0 group-hover:bg-[#F5C542] group-hover:border-[#141413] transition-colors shadow-2xs"
+                            >
+                              {renderHistoryGarmentIcon(item)}
                               <span className="absolute -top-1 -left-1 w-4 h-4 rounded-full bg-[#5C351B] text-[#FBF9F5] border border-[#141413] text-[8px] font-mono-tabular font-bold flex items-center justify-center">
                                 {index + 1}
                               </span>
@@ -362,9 +372,10 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
                               </span>
                               <div className="flex flex-wrap items-center gap-2">
                                 <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#F5C542]/70 border border-[#141413] text-[10px] font-mono-tabular font-bold text-[#141413] capitalize">
-                                  Size {freshRecommendedSize} · {item.fitStyle}
+                                  Size {freshRecommendedSize} · {displayedStyle}
                                 </span>
                                 <span className="text-[11px] font-mono-tabular text-[#141413]/65">
+                                  {isWomenItem ? "Women's · " : ''}
                                   {formattedDate}
                                 </span>
                               </div>
@@ -427,8 +438,14 @@ export const ClosetHistoryScreen: React.FC<ClosetHistoryScreenProps> = ({
   );
 };
 
-function renderGarmentIcon(garmentType: 'tshirt' | 'shirt') {
-  if (garmentType === 'shirt') {
+function renderHistoryGarmentIcon(item: DrapeHistoryItem) {
+  if (item.fitMode === 'womens') {
+    return (
+      <KurtiTunicIcon className="w-5 h-5 text-[#141413]" strokeWidth={1.5} />
+    );
+  }
+
+  if (item.garmentType === 'shirt') {
     return (
       <svg
         className="w-5 h-5 text-[#141413]"

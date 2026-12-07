@@ -1,45 +1,58 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  ClothDesignLook,
+  FitMode,
   FitPassport,
   GarmentFitAnalysis,
   GarmentSKU,
   MeasurementUnit,
   SizeLabel,
+  WomenBodyProfile,
+  WomenGarmentType,
 } from '../types/fit';
-import { DrapeBlueprint } from './DrapeBlueprint';
-import { Drape3DViewer } from './Drape3DViewer';
+import {
+  BLUEPRINT_SWATCHES,
+  BlueprintSwatchId,
+  BlueprintViewAngle,
+  DrapeBlueprint,
+} from './DrapeBlueprint';
 import { ArrowLeft } from 'lucide-react';
 
 interface BlueCuttingMatStageProps {
-  mode: '2d' | '3d';
-  onChangeMode: (nextMode: '2d' | '3d') => void;
+  fitMode?: FitMode;
   passport: FitPassport;
+  womenProfile?: WomenBodyProfile;
+  womenGarmentType?: WomenGarmentType;
   garment: GarmentSKU;
   selectedSize: SizeLabel;
   onSelectSize: (size: SizeLabel) => void;
   analysis: GarmentFitAnalysis;
   unit: MeasurementUnit;
-  clothLook: ClothDesignLook;
-  onChangeClothLook: (look: ClothDesignLook) => void;
   isStandaloneScreen?: boolean;
   onBackToVerdict?: () => void;
 }
 
+const VIEW_ANGLE_TABS: { id: BlueprintViewAngle; label: string }[] = [
+  { id: 'front', label: 'FRONT' },
+  { id: 'side', label: 'SIDE' },
+  { id: 'back', label: 'BACK' },
+];
+
 export const BlueCuttingMatStage: React.FC<BlueCuttingMatStageProps> = ({
-  mode,
-  onChangeMode,
+  fitMode = 'mens',
   passport,
+  womenProfile,
+  womenGarmentType,
   garment,
   selectedSize,
   onSelectSize,
   analysis,
   unit,
-  clothLook,
-  onChangeClothLook,
   isStandaloneScreen = false,
   onBackToVerdict,
 }) => {
+  const [viewAngle, setViewAngle] = useState<BlueprintViewAngle>('front');
+  const [swatchId, setSwatchId] = useState<BlueprintSwatchId>('chalk');
+
   const activeVerdict =
     analysis.verdicts_by_size[selectedSize] ?? analysis.recommended_verdict;
 
@@ -49,12 +62,8 @@ export const BlueCuttingMatStage: React.FC<BlueCuttingMatStageProps> = ({
 
   return (
     <section
-      aria-label={
-        mode === '2d'
-          ? '2D Blueprint Cutting-Mat Inspection'
-          : '3D Fit Model Cutting-Mat Inspection'
-      }
-      className="relative rounded-[24px] bg-[#1565C0] border-[1.5px] border-[#141413] shadow-[4px_4px_0px_#141413] p-5 sm:p-6 overflow-hidden select-none"
+      aria-label="2D Tailor's Blueprint Cutting-Mat Inspection (Front, Side, Back)"
+      className="relative rounded-[24px] bg-[#1565C0] border-[1.5px] border-[#141413] shadow-[4px_4px_0px_#141413] p-4 sm:p-5 overflow-hidden select-none"
       data-testid="blue-cutting-mat-stage"
     >
       {/* CUTTING-MAT SELF-HEALING GRID LINES */}
@@ -172,107 +181,144 @@ export const BlueCuttingMatStage: React.FC<BlueCuttingMatStageProps> = ({
         })}
       </svg>
 
-      {/* COMPACT FLOATING TOOLBAR AT THE TOP OF THE BLUE CUTTING MAT */}
-      <div className="relative z-10 mb-3 flex flex-wrap items-center justify-between gap-2 bg-[#0D47A1]/90 border border-white/30 rounded-2xl px-2.5 py-2 text-white">
-        <div className="flex items-center gap-2">
-          {isStandaloneScreen && onBackToVerdict && (
-            <button
-              type="button"
-              onClick={onBackToVerdict}
-              data-testid="cutting-mat-back-verdict-btn"
-              className="px-2.5 py-1 rounded-full bg-[#F5C542] text-[#141413] border border-[#141413] text-[11px] font-bold inline-flex items-center gap-1 shadow-[1.5px_1.5px_0px_#141413] cursor-pointer"
-            >
-              <ArrowLeft className="w-3 h-3" strokeWidth={2.5} />
-              <span>Verdict</span>
-            </button>
-          )}
+      {/* TOP FLOATING 2-ROW TOOLBAR INSIDE THE #1565C0 BLUE CUTTING MAT */}
+      <div className="relative z-10 mb-2.5 bg-[#0D47A1]/92 border border-white/30 rounded-2xl px-3 py-2 text-white space-y-2">
+        {/* ROW 1: ← Verdict (mobile only) + Segmented Toggle FRONT | SIDE | BACK */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {isStandaloneScreen && onBackToVerdict && (
+              <button
+                type="button"
+                onClick={onBackToVerdict}
+                data-testid="cutting-mat-back-verdict-btn"
+                className="px-2.5 py-1 rounded-full bg-[#F5C542] text-[#141413] border border-[#141413] text-[11px] font-bold inline-flex items-center gap-1 shadow-[1.5px_1.5px_0px_#141413] cursor-pointer"
+              >
+                <ArrowLeft className="w-3 h-3" strokeWidth={2.5} />
+                <span>Verdict</span>
+              </button>
+            )}
+            <span className="text-[10px] font-mono-tabular uppercase tracking-widest text-white/80 font-bold hidden sm:inline">
+              ORTHOGRAPHIC VIEW
+            </span>
+          </div>
 
-          {/* Segmented 2D | 3D Toggle */}
           <div
             className="inline-flex rounded-full bg-[#093170] border border-white/35 p-0.5"
             role="group"
-            aria-label="Switch between 2D Blueprint and 3D Fit Model"
+            aria-label="Switch 2D Blueprint orthographic angle"
+            data-testid="blueprint-view-angle-toggle"
           >
-            <button
-              type="button"
-              onClick={() => onChangeMode('2d')}
-              data-testid="cutting-mat-mode-2d"
-              className={`px-3 py-1 rounded-full text-[11px] font-mono-tabular font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                mode === '2d'
-                  ? 'bg-[#F5C542] text-[#141413] shadow-xs'
-                  : 'text-white/85 hover:text-white'
-              }`}
-            >
-              2D Blueprint
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMode('3d')}
-              data-testid="cutting-mat-mode-3d"
-              className={`px-3 py-1 rounded-full text-[11px] font-mono-tabular font-bold uppercase tracking-wider transition-all cursor-pointer ${
-                mode === '3d'
-                  ? 'bg-[#F5C542] text-[#141413] shadow-xs'
-                  : 'text-white/85 hover:text-white'
-              }`}
-            >
-              3D Model
-            </button>
+            {VIEW_ANGLE_TABS.map((tab) => {
+              const active = viewAngle === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setViewAngle(tab.id)}
+                  data-testid={`blueprint-view-${tab.id}`}
+                  className={`px-3 py-1 rounded-full text-[11px] font-mono-tabular font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                    active
+                      ? 'bg-[#F5C542] text-[#141413] shadow-xs'
+                      : 'text-white/85 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
-        {/* Live XS–XXL Size Pills right on the cutting mat */}
-        <div
-          className="flex items-center gap-1"
-          role="group"
-          aria-label="Compare sizes on cutting mat"
-        >
-          {garment.sizes.map((sz) => {
-            const isSelected = sz.size === selectedSize;
-            const isRec = sz.size === analysis.recommended_size;
-            return (
-              <button
-                key={sz.size}
-                type="button"
-                onClick={() => onSelectSize(sz.size)}
-                data-testid={`cutting-mat-size-${sz.size}`}
-                className={`px-2 py-1 rounded-lg text-[10px] font-mono-tabular font-bold border transition-all cursor-pointer ${
-                  isSelected
-                    ? 'bg-[#F5C542] text-[#141413] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
-                    : isRec
-                    ? 'bg-white/20 text-white border-[#F5C542]'
-                    : 'bg-white/10 text-white/85 border-white/25 hover:bg-white/20'
-                }`}
-              >
-                {sz.size}
-              </button>
-            );
-          })}
+        {/* ROW 2: Live XS–XXL Size Pills (with Best Pick indicator) + Compact Fabric Tint Swatches */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/20">
+          {/* Size Pills */}
+          <div
+            className="flex flex-wrap items-center gap-1"
+            role="group"
+            aria-label="Compare sizes on cutting mat"
+          >
+            {garment.sizes.map((sz) => {
+              const isSelected = sz.size === selectedSize;
+              const isRec = sz.size === analysis.recommended_size;
+              return (
+                <button
+                  key={sz.size}
+                  type="button"
+                  onClick={() => onSelectSize(sz.size)}
+                  data-testid={`cutting-mat-size-${sz.size}`}
+                  className={`relative px-2.5 py-1 rounded-lg text-[10.5px] font-mono-tabular font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${
+                    isSelected
+                      ? 'bg-[#F5C542] text-[#141413] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
+                      : isRec
+                      ? 'bg-white/20 text-white border-[#F5C542]'
+                      : 'bg-white/10 text-white/85 border-white/25 hover:bg-white/20'
+                  }`}
+                >
+                  <span>{sz.size}</span>
+                  {isRec && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isSelected ? 'bg-[#166534]' : 'bg-[#F5C542]'
+                      }`}
+                      title="Best Pick"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Fabric Tint Swatches: Chalk | Forest | Black | Espresso */}
+          <div
+            className="flex items-center gap-1"
+            role="group"
+            aria-label="Garment fill swatch tint"
+            data-testid="blueprint-swatch-selector"
+          >
+            {BLUEPRINT_SWATCHES.map((sw) => {
+              const active = swatchId === sw.id;
+              return (
+                <button
+                  key={sw.id}
+                  type="button"
+                  onClick={() => setSwatchId(sw.id)}
+                  data-testid={`blueprint-swatch-${sw.id}`}
+                  title={`${sw.label} silhouette tint`}
+                  className={`px-2 py-0.5 rounded-full text-[9.5px] font-mono-tabular font-bold border inline-flex items-center gap-1 transition-all cursor-pointer ${
+                    active
+                      ? 'bg-white text-[#141413] border-[#141413] shadow-2xs'
+                      : 'bg-[#093170]/80 text-white/85 border-white/30 hover:border-white/60'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full border border-black/40 shrink-0"
+                    style={{ backgroundColor: sw.dotHex }}
+                  />
+                  <span className="hidden sm:inline">{sw.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      {/* 2D BLUEPRINT & 3D MODEL RENDERED STRAIGHT ON THE BLUE CUTTING-MAT BACKGROUND */}
+      {/* UNIFIED 2D TAILOR'S BLUEPRINT RENDERED STRAIGHT ON THE BLUE CUTTING MAT */}
       <div
         className="relative z-10 overflow-hidden"
         data-testid="cutting-mat-drafting-card"
       >
-        {mode === '2d' ? (
-          <DrapeBlueprint
-            passport={passport}
-            garment={garment}
-            verdict={activeVerdict}
-            recommendedSize={analysis.recommended_size}
-            unit={unit}
-          />
-        ) : (
-          <Drape3DViewer
-            passport={passport}
-            garment={garment}
-            verdict={activeVerdict}
-            recommendedSize={analysis.recommended_size}
-            clothLook={clothLook}
-            onChangeClothLook={onChangeClothLook}
-          />
-        )}
+        <DrapeBlueprint
+          viewAngle={viewAngle}
+          swatchId={swatchId}
+          fitMode={fitMode}
+          passport={passport}
+          womenProfile={womenProfile}
+          womenGarmentType={womenGarmentType}
+          garment={garment}
+          verdict={activeVerdict}
+          recommendedSize={analysis.recommended_size}
+          unit={unit}
+        />
       </div>
     </section>
   );

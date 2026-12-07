@@ -1,4 +1,4 @@
-import { FitPassport, GarmentSKU } from '../types/fit';
+import { FitPassport, GarmentSKU, WomenBodyProfile } from '../types/fit';
 
 export const DEFAULT_FIT_PASSPORT: FitPassport = {
   tier: 1,
@@ -15,7 +15,26 @@ export const DEFAULT_FIT_PASSPORT: FitPassport = {
   updated_at: '2026-12-04T09:00:00.000Z',
 };
 
-export const SAMPLE_PRESETS: Record<'oversized_tee' | 'slim_oxford', GarmentSKU> = {
+export const DEFAULT_WOMEN_BODY_PROFILE: WomenBodyProfile = {
+  heightCm: 162,
+  bustCm: 91,
+  waistCm: 76,
+  hipCm: 99,
+  shoulderCm: 38.0,
+  tier: 'sample',
+  indianSizeLabel: 'M',
+  bodyProportion: 'balanced',
+  defaultFitStyle: 'regular',
+  updatedAt: '2026-12-06T09:00:00.000Z',
+};
+
+export type SamplePresetKey =
+  | 'oversized_tee'
+  | 'slim_oxford'
+  | 'straight_kurti'
+  | 'everyday_top';
+
+export const SAMPLE_PRESETS: Record<SamplePresetKey, GarmentSKU> = {
   oversized_tee: {
     id: 'sample-heavyweight-oversized-tee',
     brand: 'SAMPLE PRESET',
@@ -56,4 +75,157 @@ export const SAMPLE_PRESETS: Record<'oversized_tee' | 'slim_oxford', GarmentSKU>
       { size: 'XXL', chest_cm: 122, shoulder_cm: 50.5, sleeve_cm: 65.5, length_cm: 77.5 },
     ],
   },
+  straight_kurti: {
+    id: 'sample-straight-cotton-kurti',
+    brand: 'INDIAN ETHNIC BLOCK',
+    title: 'Straight Cotton Kurti (Biba/W style)',
+    subtitle: 'Side-Slit Woven Cotton Block · XS–XXL',
+    category: 'shirt',
+    women_garment_type: 'straight_kurti',
+    women_default_fit: 'regular',
+    sleeve_style: 'full-sleeve',
+    fabric_profile: 'non-stretch',
+    default_intended_fit: 'regular',
+    gsm: 160,
+    style_tags: ['Side-Slit Straight Cut', 'Woven Cambric Cotton'],
+    sizes: [
+      {
+        size: 'XS',
+        chest_cm: 89.0,
+        bust_cm: 89.0,
+        waist_cm: 79.0,
+        hip_cm: 96.5,
+        shoulder_cm: 36.5,
+        sleeve_cm: 43.0,
+        length_cm: 108.0,
+      },
+      {
+        size: 'S',
+        chest_cm: 94.0,
+        bust_cm: 94.0,
+        waist_cm: 84.0,
+        hip_cm: 101.5,
+        shoulder_cm: 38.0,
+        sleeve_cm: 44.0,
+        length_cm: 110.0,
+      },
+      {
+        size: 'M',
+        chest_cm: 99.0,
+        bust_cm: 99.0,
+        waist_cm: 89.0,
+        hip_cm: 106.5,
+        shoulder_cm: 39.5,
+        sleeve_cm: 44.5,
+        length_cm: 112.0,
+      },
+      {
+        size: 'L',
+        chest_cm: 104.0,
+        bust_cm: 104.0,
+        waist_cm: 94.0,
+        hip_cm: 112.0,
+        shoulder_cm: 41.0,
+        sleeve_cm: 45.0,
+        length_cm: 114.0,
+      },
+      {
+        size: 'XL',
+        chest_cm: 110.0,
+        bust_cm: 110.0,
+        waist_cm: 100.0,
+        hip_cm: 118.0,
+        shoulder_cm: 42.5,
+        sleeve_cm: 45.5,
+        length_cm: 115.0,
+      },
+      {
+        size: 'XXL',
+        chest_cm: 116.0,
+        bust_cm: 116.0,
+        waist_cm: 106.0,
+        hip_cm: 124.0,
+        shoulder_cm: 44.0,
+        sleeve_cm: 46.0,
+        length_cm: 116.0,
+      },
+    ],
+  },
+  everyday_top: {
+    id: 'sample-fitted-everyday-top',
+    brand: 'EVERYDAY ESSENTIALS',
+    title: 'Fitted Everyday Top',
+    subtitle: 'Tailored Waist-Skimming Block · XS–XL',
+    category: 'tshirt',
+    women_garment_type: 'top',
+    women_default_fit: 'fitted',
+    sleeve_style: 'half-sleeve',
+    fabric_profile: 'slight-stretch',
+    default_intended_fit: 'slim',
+    gsm: 185,
+    style_tags: ['Fitted Bust & Waist', 'Everyday Essential'],
+    sizes: [
+      {
+        size: 'XS',
+        chest_cm: 86.0,
+        bust_cm: 86.0,
+        waist_cm: 72.0,
+        hip_cm: 92.0,
+        shoulder_cm: 36.0,
+        sleeve_cm: 18.0,
+        length_cm: 55.0,
+      },
+      {
+        size: 'S',
+        chest_cm: 91.0,
+        bust_cm: 91.0,
+        waist_cm: 77.0,
+        hip_cm: 97.0,
+        shoulder_cm: 37.2,
+        sleeve_cm: 19.0,
+        length_cm: 56.5,
+      },
+      {
+        size: 'M',
+        chest_cm: 96.0,
+        bust_cm: 96.0,
+        waist_cm: 82.0,
+        hip_cm: 102.0,
+        shoulder_cm: 38.5,
+        sleeve_cm: 20.0,
+        length_cm: 58.0,
+      },
+      {
+        size: 'L',
+        chest_cm: 101.0,
+        bust_cm: 101.0,
+        waist_cm: 87.0,
+        hip_cm: 107.0,
+        shoulder_cm: 39.8,
+        sleeve_cm: 21.0,
+        length_cm: 59.5,
+      },
+      {
+        size: 'XL',
+        chest_cm: 107.0,
+        bust_cm: 107.0,
+        waist_cm: 93.0,
+        hip_cm: 113.0,
+        shoulder_cm: 41.2,
+        sleeve_cm: 22.0,
+        length_cm: 61.0,
+      },
+      {
+        size: 'XXL',
+        chest_cm: 113.0,
+        bust_cm: 113.0,
+        waist_cm: 99.0,
+        hip_cm: 119.0,
+        shoulder_cm: 42.5,
+        sleeve_cm: 22.5,
+        length_cm: 62.0,
+      },
+    ],
+  },
 };
+

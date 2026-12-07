@@ -9,7 +9,8 @@ export interface ExtractChartRequestBody {
   mimeType?: string;
   rawText?: string;
   productUrl?: string;
-  garmentType?: 'tshirt' | 'shirt';
+  garmentType?: 'tshirt' | 'shirt' | 'top' | 'straight_kurti' | 'aline_kurti';
+  fitMode?: 'mens' | 'womens';
 }
 
 type VercelLikeRequest = IncomingMessage & {
@@ -133,7 +134,7 @@ const SIZE_CHART_RESPONSE_SCHEMA = {
     detectedCategory: {
       type: Type.STRING,
       description:
-        'Either "tshirt" (half-sleeve tee) or "shirt" (full-sleeve shirt).',
+        'Detected garment category: "tshirt", "shirt", "top", "straight_kurti", or "aline_kurti".',
     },
     foundChart: {
       type: Type.BOOLEAN,
@@ -153,7 +154,22 @@ const SIZE_CHART_RESPONSE_SCHEMA = {
           chest_cm: {
             type: Type.NUMBER,
             description:
-              'Full chest circumference in cm. If the chart gives flat pit-to-pit / half-chest (e.g. 20-26 in or 50-66 cm), multiply by 2. If in inches, multiply by 2.54.',
+              'Full chest or bust circumference in cm. If the chart gives flat pit-to-pit / half-chest / half-bust, multiply by 2. If in inches, multiply by 2.54.',
+          },
+          bust_cm: {
+            type: Type.NUMBER,
+            description:
+              'Optional full bust circumference in cm (for women’s tops/kurtis). If the chart labels it "Bust" or "Chest", populate both chest_cm and bust_cm.',
+          },
+          waist_cm: {
+            type: Type.NUMBER,
+            description:
+              'Optional full waist circumference in cm if present in the chart. Convert inches to cm (* 2.54) and laid-flat half-waist to full (* 2).',
+          },
+          hip_cm: {
+            type: Type.NUMBER,
+            description:
+              'Optional full hip circumference in cm if present in the chart. Convert inches to cm (* 2.54) and laid-flat half-hip to full (* 2).',
           },
           shoulder_cm: {
             type: Type.NUMBER,
@@ -177,6 +193,50 @@ const SIZE_CHART_RESPONSE_SCHEMA = {
   },
   required: ['sizes'],
 };
+
+function normalizeExtractedSizeRows(
+  rawSizes: unknown[],
+  fitMode?: 'mens' | 'womens'
+): Array<Record<string, unknown>> {
+  return rawSizes.map((item) => {
+    const row = (item && typeof item === 'object' ? item : {}) as Record<
+      string,
+      unknown
+    >;
+    const chestVal = Number(row.chest_cm ?? row.bust_cm ?? row.bust ?? 96);
+    const bustVal = Number(row.bust_cm ?? row.bust ?? chestVal);
+    const waistVal =
+      row.waist_cm !== undefined || row.waist !== undefined
+        ? Number(row.waist_cm ?? row.waist)
+        : undefined;
+    const hipVal =
+      row.hip_cm !== undefined || row.hip !== undefined
+        ? Number(row.hip_cm ?? row.hip)
+        : undefined;
+
+    const normalized: Record<string, unknown> = {
+      ...row,
+      chest_cm: Math.round(chestVal * 10) / 10,
+      shoulder_cm: Math.round(Number(row.shoulder_cm ?? (fitMode === 'womens' ? 38.5 : 46)) * 10) / 10,
+      length_cm: Math.round(Number(row.length_cm ?? (fitMode === 'womens' ? 98 : 72)) * 10) / 10,
+      sleeve_cm: Math.round(Number(row.sleeve_cm ?? (fitMode === 'womens' ? 42 : 23)) * 10) / 10,
+    };
+
+    if (fitMode === 'womens' || row.bust_cm !== undefined || row.bust !== undefined) {
+      normalized.bust_cm = Math.round(bustVal * 10) / 10;
+      normalized.bust = normalized.bust_cm;
+    }
+    if (waistVal !== undefined && !Number.isNaN(waistVal) && waistVal > 0) {
+      normalized.waist_cm = Math.round(waistVal * 10) / 10;
+      normalized.waist = normalized.waist_cm;
+    }
+    if (hipVal !== undefined && !Number.isNaN(hipVal) && hipVal > 0) {
+      normalized.hip_cm = Math.round(hipVal * 10) / 10;
+      normalized.hip = normalized.hip_cm;
+    }
+    return normalized;
+  });
+}
 
 export default async function handler(
   req: VercelLikeRequest,
@@ -217,6 +277,7 @@ export default async function handler(
     rawText,
     productUrl,
     garmentType = 'tshirt',
+    fitMode = 'mens',
   } = parsedBody;
 
   if (
@@ -266,13 +327,13 @@ Extract the product title and the garment size chart table if visible in the pag
 Return ONLY valid JSON with structure:
 {
   "garmentTitle": "string",
-  "detectedCategory": "tshirt" | "shirt",
+  "detectedCategory": "tshirt" | "shirt" | "top" | "straight_kurti" | "aline_kurti",
   "foundChart": boolean,
   "sizes": [
-    { "size": "XS"|"S"|"M"|"L"|"XL"|"XXL", "chest_cm": number, "shoulder_cm": number, "length_cm": number, "sleeve_cm": number }
+    { "size": "XS"|"S"|"M"|"L"|"XL"|"XXL", "chest_cm": number, "bust_cm": number, "waist_cm": number, "hip_cm": number, "shoulder_cm": number, "length_cm": number, "sleeve_cm": number }
   ]
 }
-Convert any inches to cm (* 2.54) and any half-chest/pit-to-pit to full chest circumference (* 2). If the size chart is hidden inside an unrendered JavaScript modal or blocked by bot protection, set "foundChart": false and "sizes": []. Default garment type is ${garmentType}.`;
+Convert any inches to cm (* 2.54) and any half-chest/half-bust/half-waist/half-hip to full circumference (* 2). If the size chart is hidden inside an unrendered JavaScript modal or blocked by bot protection, set "foundChart": false and "sizes": []. Default garment type is ${garmentType}.`;
 
       const response = await ai.models.generateContent({
         model: 'gemini-4-hydrogen',
@@ -314,17 +375,29 @@ Convert any inches to cm (* 2.54) and any half-chest/pit-to-pit to full chest ci
         return;
       }
 
-      sendJson(res, 200, data as Record<string, unknown>);
+      sendJson(res, 200, {
+        ...data,
+        sizes: normalizeExtractedSizeRows(data.sizes, fitMode),
+      });
       return;
     }
 
     // Mode: 'image' or 'text'
+    const isWomens =
+      fitMode === 'womens' ||
+      garmentType === 'top' ||
+      garmentType === 'straight_kurti' ||
+      garmentType === 'aline_kurti';
+
     const systemInstruction = `You are a precision apparel technical designer. Extract garment size chart rows for standard sizes (XS, S, M, L, XL, XXL) and convert ALL measurements into centimeters (cm) rounded to 1 decimal place.
 CRITICAL RULES:
-1. If values are in inches (e.g., Chest 38, 40, 42, 44 or Length 27, 28, 29), multiply by 2.54 to convert to cm.
-2. If Chest is given as "Half-Chest", "Pit-to-Pit", or "1/2 Chest" (typically 19-26 inches or 48-66 cm), multiply by 2 so chest_cm is ALWAYS full chest circumference (typically 94-136 cm).
-3. If any single column (like shoulder_cm or sleeve_cm) is missing from the chart, estimate a realistic graded value in cm for a ${
-      garmentType === 'shirt'
+1. If values are in inches (e.g., Bust/Chest 34, 36, 38, 40 or Waist 28, 30, 32 or Hip 38, 40, 42 or Length 24, 42, 44), multiply by 2.54 to convert to cm.
+2. If Chest, Bust, Waist, or Hip is given as "Laid Flat", "Half-Chest", "Pit-to-Pit", or "1/2" (typically 16-26 inches or 40-66 cm), multiply by 2 so chest_cm, bust_cm, waist_cm, and hip_cm are ALWAYS full circumference in cm.
+3. For women's tops or kurtis, map "Bust" (or "Chest" if the brand labels it that way) to both bust_cm and chest_cm. Extract waist_cm and hip_cm whenever present in the chart.
+4. If shoulder_cm or sleeve_cm is missing from the chart, estimate a realistic graded value in cm for a ${
+      isWomens
+        ? 'women’s top or kurti (shoulder ~36-43cm, sleeve ~18-45cm)'
+        : garmentType === 'shirt'
         ? 'full-sleeve shirt (sleeve ~61-66cm, shoulder ~43-51cm)'
         : 'half-sleeve t-shirt (sleeve ~21-26cm, shoulder ~44-57cm)'
     }.`;
@@ -364,9 +437,11 @@ CRITICAL RULES:
       string,
       unknown
     >;
+    const rawSizes = Array.isArray(parsed.sizes) ? parsed.sizes : [];
     sendJson(res, 200, {
-      foundChart: Array.isArray(parsed.sizes) && parsed.sizes.length > 0,
+      foundChart: rawSizes.length > 0,
       ...parsed,
+      sizes: normalizeExtractedSizeRows(rawSizes, isWomens ? 'womens' : 'mens'),
     });
   } catch (err: unknown) {
     const message =
@@ -374,3 +449,4 @@ CRITICAL RULES:
     sendJson(res, 500, { error: message });
   }
 }
+

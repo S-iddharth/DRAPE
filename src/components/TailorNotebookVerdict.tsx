@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  FitMode,
   FitPassport,
   FitPreference,
   FitStatusTone,
@@ -8,6 +9,9 @@ import {
   MeasurementUnit,
   SizeLabel,
   SizeStatusTag,
+  WomenBodyProfile,
+  WomenFitStyle,
+  WomenGarmentType,
 } from '../types/fit';
 import {
   computeDisplayDifference,
@@ -24,14 +28,20 @@ import {
   ChevronUp,
   Pencil,
   Plus,
+  Scissors,
 } from 'lucide-react';
 
 interface TailorNotebookVerdictProps {
+  fitMode: FitMode;
   passport: FitPassport;
+  womenProfile: WomenBodyProfile;
   isCalibrated: boolean;
   garment: GarmentSKU;
+  womenGarmentType: WomenGarmentType;
   targetPreference: FitPreference;
   onChangeTargetPreference: (pref: FitPreference) => void;
+  womenFitStyle: WomenFitStyle;
+  onChangeWomenFitStyle: (style: WomenFitStyle) => void;
   selectedSize: SizeLabel;
   onSelectSize: (size: SizeLabel) => void;
   analysis: GarmentFitAnalysis;
@@ -41,7 +51,6 @@ interface TailorNotebookVerdictProps {
   onRenameGarmentTitle: (newTitle: string) => void;
   onOpenPassportCalibration: () => void;
   onSeeIn2D: () => void;
-  onSeeIn3D: () => void;
 }
 
 const TONE_HEX: Record<FitStatusTone, string> = {
@@ -71,11 +80,16 @@ const STATUS_TAG_TONE: Record<SizeStatusTag, FitStatusTone> = {
 };
 
 export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
+  fitMode,
   passport,
+  womenProfile,
   isCalibrated,
   garment,
+  womenGarmentType,
   targetPreference,
   onChangeTargetPreference,
+  womenFitStyle,
+  onChangeWomenFitStyle,
   selectedSize,
   onSelectSize,
   analysis,
@@ -85,7 +99,6 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
   onRenameGarmentTitle,
   onOpenPassportCalibration,
   onSeeIn2D,
-  onSeeIn3D,
 }) => {
   const [isMathExpanded, setIsMathExpanded] = useState<boolean>(false);
   const [isEditingTitle, setIsEditingTitle] = useState<boolean>(false);
@@ -113,15 +126,28 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
   const heroColor = TONE_HEX[badgeTone];
   const heroBgTint = TONE_BG_TINT[badgeTone];
 
-  // Dynamic "Honest Stylist" Verdict Copy
-  const { heroActionHeading, stylistNote } = generateStylistVerdictCopy(
+  // Dynamic "Honest Stylist" Verdict Copy (Men's vs Women's)
+  const mensCopy = generateStylistVerdictCopy(
     activeVerdict,
     analysis,
     garment.category
   );
 
+  const heroActionHeading =
+    fitMode === 'womens' && activeVerdict.women_hero_heading
+      ? activeVerdict.women_hero_heading
+      : mensCopy.heroActionHeading;
+
+  const stylistNote =
+    fitMode === 'womens' && activeVerdict.women_stylist_note
+      ? activeVerdict.women_stylist_note
+      : mensCopy.stylistNote;
+
   // Direct, rounding-drift-free display arithmetic for Inspect Exact Tailor Math
-  const isEstProfile = !isCalibrated || passport.tier === 1;
+  const isEstProfile =
+    fitMode === 'womens'
+      ? !isCalibrated || womenProfile.tier !== 'tier2'
+      : !isCalibrated || passport.tier === 1;
   const isLinen = garment.fabric_profile === 'linen-shrink';
   const userChestEffective =
     passport.chest_cm + (passport.return_offset_cm ?? 0);
@@ -166,6 +192,29 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
     activeVerdict.target_length_range_est_cm[1],
     unit
   );
+
+  // Women's Exact Tailor Math display differences
+  const wDetail = activeVerdict.women_detail;
+  const wBustMath = wDetail
+    ? computeDisplayDifference(wDetail.effectiveBustCm, womenProfile.bustCm, unit)
+    : null;
+  const wWaistMath = wDetail
+    ? computeDisplayDifference(
+        wDetail.effectiveWaistCm,
+        womenProfile.waistCm,
+        unit
+      )
+    : null;
+  const wHipMath = wDetail
+    ? computeDisplayDifference(wDetail.effectiveHipCm, womenProfile.hipCm, unit)
+    : null;
+
+  const womenCutLabel =
+    womenGarmentType === 'straight_kurti'
+      ? 'STRAIGHT KURTI'
+      : womenGarmentType === 'aline_kurti'
+      ? 'A-LINE KURTI'
+      : 'TOP';
 
   return (
     <section
@@ -283,7 +332,6 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
                 className="w-full h-full overflow-visible"
                 aria-hidden="true"
               >
-                {/* Outer hand-drawn ink circle */}
                 <circle
                   cx="30"
                   cy="30"
@@ -292,7 +340,6 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
                   stroke="#141413"
                   strokeWidth="1.6"
                 />
-                {/* Inner concentric hand-drawn ink ring */}
                 <circle
                   cx="30"
                   cy="30"
@@ -301,7 +348,6 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
                   stroke="#141413"
                   strokeWidth="1.1"
                 />
-                {/* Tilted hollow/red tailor stamp size inside */}
                 <text
                   x="30"
                   y="35"
@@ -325,7 +371,12 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
           <div className="pl-3 pr-3.5 py-2.5 sm:py-3.5 flex flex-col justify-center">
             <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-[10px] font-mono-tabular uppercase tracking-widest text-[#6B665E] font-bold">
-                TAILOR VERDICT · {garment.category === 'shirt' ? 'SHIRT' : 'T-SHIRT'}
+                TAILOR VERDICT ·{' '}
+                {fitMode === 'womens'
+                  ? womenCutLabel
+                  : garment.category === 'shirt'
+                  ? 'SHIRT'
+                  : 'T-SHIRT'}
               </span>
               <span
                 className="px-2 py-0.5 text-[9.5px] sm:text-[10px] font-mono-tabular uppercase tracking-widest font-bold border-[1.5px] rounded-full"
@@ -350,7 +401,10 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
             {!isRecommendedSelected && (
               <p className="text-[11px] text-[#6B665E] mt-1">
                 #1 pick for{' '}
-                <strong className="text-[#141413]">{targetPreference}</strong>:{' '}
+                <strong className="text-[#141413]">
+                  {fitMode === 'womens' ? womenFitStyle : targetPreference}
+                </strong>
+                :{' '}
                 <button
                   type="button"
                   onClick={() => onSelectSize(analysis.recommended_size)}
@@ -363,45 +417,72 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
           </div>
         </div>
 
-        {/* SECTION 2: TAPPABLE XS–XXL SIZE PILLS + SLIM / REGULAR / OVERSIZED SWITCHER */}
+        {/* SECTION 2: TAPPABLE XS–XXL SIZE PILLS + FIT STYLE SWITCHER */}
         <div className="grid grid-cols-[54px_1fr] sm:grid-cols-[68px_1fr] border-b-[1.5px] border-[#141413]/20">
-          {/* Left Margin Label */}
           <div className="py-2.5 flex flex-col items-center justify-start pt-3 text-[9px] font-mono-tabular uppercase tracking-widest text-[#C84B31] font-bold select-none">
             <span>SIZE</span>
           </div>
 
           <div className="pl-3 pr-3.5 py-2.5 space-y-2">
-            {/* Slim / Regular / Oversized Fit Preference Bar */}
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <span className="text-[10px] font-mono-tabular uppercase tracking-widest text-[#6B665E] font-bold">
                 DESIRED DRAPE
               </span>
-              <div
-                className="inline-flex rounded-full border-[1.5px] border-[#141413] bg-white p-0.5"
-                role="group"
-                aria-label="Desired Fit Preference"
-              >
-                {(['slim', 'regular', 'oversized'] as FitPreference[]).map(
-                  (pref) => {
-                    const active = targetPreference === pref;
-                    return (
-                      <button
-                        key={pref}
-                        type="button"
-                        onClick={() => onChangeTargetPreference(pref)}
-                        data-testid={`verdict-fit-pref-${pref}`}
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#F5C542] text-[#141413] border border-[#141413]'
-                            : 'text-[#6B665E] hover:text-[#141413]'
-                        }`}
-                      >
-                        {pref}
-                      </button>
-                    );
-                  }
-                )}
-              </div>
+              {fitMode === 'womens' ? (
+                <div
+                  className="inline-flex rounded-full border-[1.5px] border-[#141413] bg-white p-0.5"
+                  role="group"
+                  aria-label="Women's Desired Fit Style"
+                >
+                  {(['fitted', 'regular', 'relaxed'] as WomenFitStyle[]).map(
+                    (st) => {
+                      const active = womenFitStyle === st;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => onChangeWomenFitStyle(st)}
+                          data-testid={`verdict-women-fit-${st}`}
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#F5C542] text-[#141413] border border-[#141413]'
+                              : 'text-[#6B665E] hover:text-[#141413]'
+                          }`}
+                        >
+                          {st}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              ) : (
+                <div
+                  className="inline-flex rounded-full border-[1.5px] border-[#141413] bg-white p-0.5"
+                  role="group"
+                  aria-label="Desired Fit Preference"
+                >
+                  {(['slim', 'regular', 'oversized'] as FitPreference[]).map(
+                    (pref) => {
+                      const active = targetPreference === pref;
+                      return (
+                        <button
+                          key={pref}
+                          type="button"
+                          onClick={() => onChangeTargetPreference(pref)}
+                          data-testid={`verdict-fit-pref-${pref}`}
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#F5C542] text-[#141413] border border-[#141413]'
+                              : 'text-[#6B665E] hover:text-[#141413]'
+                          }`}
+                        >
+                          {pref}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Tappable XS–XXL Size Pills */}
@@ -444,19 +525,35 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
           </div>
         </div>
 
-        {/* SECTION 3: CONCISE 2-SENTENCE STYLIST NOTE + QUIET TIER 2 CALIBRATION NUDGE */}
+        {/* SECTION 3: CONCISE 2-SENTENCE STYLIST NOTE + SPLIT-SIZE ADVICE CALLOUT + QUIET TIER 2 CALIBRATION NUDGE */}
         <div className="grid grid-cols-[54px_1fr] sm:grid-cols-[68px_1fr] border-b-[1.5px] border-[#141413]/20">
           <div className="py-2.5 flex flex-col items-center justify-start pt-3 text-[9px] font-mono-tabular uppercase tracking-widest text-[#C84B31] font-bold select-none">
             <span>NOTE</span>
           </div>
 
-          <div className="pl-3 pr-3.5 py-2.5 space-y-1.5">
+          <div className="pl-3 pr-3.5 py-2.5 space-y-2">
             <p
               className="text-xs sm:text-[13px] leading-snug sm:leading-relaxed text-[#141413] font-medium"
               data-testid="drape-stylist-note"
             >
               {stylistNote}
             </p>
+
+            {/* Split-Size & Tailor Verdict Callout Box (Triggered in Women's mode when Bust size and Hip size disagree) */}
+            {fitMode === 'womens' && analysis.splitSizeAdvice && (
+              <div
+                data-testid="split-size-advice-callout"
+                className="p-2.5 rounded-xl border-[1.5px] border-[#141413] bg-[#FEF3C7] text-[#141413] space-y-1 shadow-[2px_2px_0px_#141413]"
+              >
+                <div className="flex items-center gap-1.5 text-[10px] font-mono-tabular uppercase tracking-wider font-bold text-[#C84B31]">
+                  <Scissors className="w-3.5 h-3.5 shrink-0" />
+                  <span>SPLIT-FRAME TAILOR VERDICT</span>
+                </div>
+                <p className="text-[11.5px] leading-snug font-semibold text-[#141413]">
+                  {analysis.splitSizeAdvice}
+                </p>
+              </div>
+            )}
 
             {/* Quiet 1-line Tier 2 calibration nudge ONLY if on Sample or Tier 1 */}
             {isEstProfile && (
@@ -472,7 +569,9 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
                   onClick={onOpenPassportCalibration}
                   className="font-bold text-[#C84B31] underline underline-offset-2 shrink-0 cursor-pointer"
                 >
-                  Calibrate 1 Shirt →
+                  {fitMode === 'womens'
+                    ? 'Calibrate Tape / Kurti →'
+                    : 'Calibrate 1 Shirt →'}
                 </button>
               </div>
             )}
@@ -489,7 +588,11 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
             {/* 3 High-Contrast Anatomical Fit Meters */}
             <div className="space-y-2 bg-white border-[1.5px] border-[#141413] rounded-2xl p-2.5 sm:p-3">
               <div className="flex items-center justify-between text-[9px] font-mono-tabular uppercase tracking-widest text-[#6B665E] font-bold pb-1 border-b border-[#141413]/15">
-                <span>Anatomical Fit Meters</span>
+                <span>
+                  {fitMode === 'womens'
+                    ? "Women's 3-Zone Fit Meters"
+                    : 'Anatomical Fit Meters'}
+                </span>
                 <span>Tight · Ideal · Loose</span>
               </div>
 
@@ -525,7 +628,12 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
 
                     <div className="flex justify-between text-[8px] font-mono-tabular uppercase tracking-widest text-[#6B665E]">
                       <span>Tight / Short</span>
-                      <span>Ideal {targetPreference}</span>
+                      <span>
+                        Ideal{' '}
+                        {fitMode === 'womens'
+                          ? womenFitStyle
+                          : targetPreference}
+                      </span>
                       <span>Loose / Long</span>
                     </div>
                   </div>
@@ -555,197 +663,398 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
                   className="mt-2 border-[1.5px] border-[#141413] rounded-xl bg-white overflow-hidden"
                   data-testid="exact-tailor-math-drawer"
                 >
-                  <table className="w-full table-fixed text-left border-collapse text-[10px] sm:text-[11px]">
-                    <thead>
-                      <tr className="bg-[#F3EFE6] border-b border-[#141413]/25 text-[9px] uppercase tracking-wider text-[#6B665E]">
-                        <th className="py-2 px-2 font-bold w-[22%]">Zone</th>
-                        <th className="py-2 px-1.5 font-bold w-[22%]">
-                          Your Body
-                        </th>
-                        <th className="py-2 px-1.5 font-bold w-[18%]">
-                          Size {selectedSize}
-                        </th>
-                        <th className="py-2 px-1.5 font-bold w-[18%]">Diff</th>
-                        <th className="py-2 px-2 font-bold text-right w-[20%]">
-                          Verdict
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#141413]/15 font-mono-tabular">
-                      {/* Row 1: Chest */}
-                      <tr>
-                        <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
-                          Chest
-                          <span className="block text-[9px] font-normal text-[#6B665E]">
-                            {garment.category === 'shirt'
-                              ? 'Woven ease'
-                              : 'Knit ease'}
-                          </span>
-                        </td>
-                        <td className="py-2 px-1.5 text-[#6B665E] break-words">
-                          {chestMath.bodyText}
-                          {isEstProfile && (
-                            <span className="block text-[9px] font-sans text-[#C84B31]">
-                              (Est.)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-1.5 text-[#141413] break-words">
-                          {chestMath.garmentText}
-                          {isLinen && (
-                            <span className="block text-[9px] font-sans text-[#6B665E]">
-                              post-wash
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
-                          {chestMath.diffText}
-                        </td>
-                        <td
-                          className="py-2 px-2 text-right font-sans font-bold break-words"
-                          style={{
-                            color: TONE_HEX[activeVerdict.callouts[0].tone],
-                          }}
-                        >
-                          {TONE_VERDICT_TEXT[activeVerdict.callouts[0].tone]}
-                        </td>
-                      </tr>
-
-                      {/* Row 2: Shoulder */}
-                      <tr>
-                        <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
-                          Shoulder
-                          <span className="block text-[9px] font-normal text-[#6B665E]">
-                            Seam-to-seam
-                          </span>
-                        </td>
-                        <td className="py-2 px-1.5 text-[#6B665E] break-words">
-                          {shoulderMath.bodyText}
-                          {isEstProfile && (
-                            <span className="block text-[9px] font-sans text-[#C84B31]">
-                              (Est.)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-1.5 text-[#141413] break-words">
-                          {shoulderMath.garmentText}
-                        </td>
-                        <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
-                          {shoulderMath.diffText}
-                          <span className="block text-[9px] font-normal text-[#6B665E]">
-                            (
-                            {formatUnitValue(shoulderPerSideDisplay, unit, {
-                              signed: true,
-                            })}
-                            /side)
-                          </span>
-                        </td>
-                        <td
-                          className="py-2 px-2 text-right font-sans font-bold break-words"
-                          style={{
-                            color: TONE_HEX[activeVerdict.callouts[1].tone],
-                          }}
-                        >
-                          {TONE_VERDICT_TEXT[activeVerdict.callouts[1].tone]}
-                        </td>
-                      </tr>
-
-                      {/* Row 3: Sleeve Reach */}
-                      <tr>
-                        <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
-                          Reach
-                          <span className="block text-[9px] font-normal text-[#6B665E]">
-                            {garment.category === 'shirt'
-                              ? 'CB to wrist'
-                              : 'CB to bicep'}
-                          </span>
-                        </td>
-                        <td className="py-2 px-1.5 text-[#6B665E] break-words">
-                          {formatUnitValue(bodyReachDisplay, unit)}
-                          <span className="block text-[9px] font-sans text-[#C84B31]">
-                            (Est.)
-                          </span>
-                        </td>
-                        <td className="py-2 px-1.5 text-[#141413] break-words">
-                          {reachFormula.totalText}
-                        </td>
-                        <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
-                          {formatUnitValue(reachDiffDisplay, unit, {
-                            signed: true,
-                          })}
-                          {garment.category === 'tshirt' && (
-                            <span className="block text-[9px] font-sans font-normal text-[#6B665E]">
-                              {Math.round(
-                                activeVerdict.upper_arm_coverage_ratio * 100
+                  {fitMode === 'womens' &&
+                  wDetail &&
+                  wBustMath &&
+                  wWaistMath &&
+                  wHipMath ? (
+                    <>
+                      <table className="w-full table-fixed text-left border-collapse text-[10px] sm:text-[11px]">
+                        <thead>
+                          <tr className="bg-[#F3EFE6] border-b border-[#141413]/25 text-[9px] uppercase tracking-wider text-[#6B665E]">
+                            <th className="py-2 px-2 font-bold w-[22%]">
+                              Zone
+                            </th>
+                            <th className="py-2 px-1.5 font-bold w-[22%]">
+                              Your Body
+                            </th>
+                            <th className="py-2 px-1.5 font-bold w-[18%]">
+                              Size {selectedSize}
+                            </th>
+                            <th className="py-2 px-1.5 font-bold w-[18%]">
+                              Ease
+                            </th>
+                            <th className="py-2 px-2 font-bold text-right w-[20%]">
+                              Verdict
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#141413]/15 font-mono-tabular">
+                          {/* Row 1: Bust */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413]">
+                              Bust
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                Full around
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E]">
+                              {wBustMath.bodyText}
+                              {isEstProfile && (
+                                <span className="block text-[9px] font-sans text-[#C84B31]">
+                                  (Est.)
+                                </span>
                               )}
-                              % arm
-                            </span>
-                          )}
-                        </td>
-                        <td
-                          className="py-2 px-2 text-right font-sans font-bold break-words"
-                          style={{
-                            color: TONE_HEX[activeVerdict.callouts[2].tone],
-                          }}
-                        >
-                          {TONE_VERDICT_TEXT[activeVerdict.callouts[2].tone]}
-                        </td>
-                      </tr>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413]">
+                              {wBustMath.garmentText}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413]">
+                              {wBustMath.diffText}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold"
+                              style={{ color: TONE_HEX[wDetail.bustTone] }}
+                            >
+                              {TONE_VERDICT_TEXT[wDetail.bustTone]}
+                            </td>
+                          </tr>
 
-                      {/* Row 4: Garment Length */}
-                      <tr>
-                        <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
-                          Length
-                          <span className="block text-[9px] font-normal text-[#6B665E]">
-                            HPS to hem
-                          </span>
-                        </td>
-                        <td className="py-2 px-1.5 text-[#6B665E] break-words">
-                          {lengthMath.bodyText}{' '}
-                          <span className="font-sans text-[9px] text-[#C84B31]">
-                            (Est.)
-                          </span>
-                          <span className="block text-[8px] font-sans text-[#6B665E]">
-                            {targetLenMinText}–{targetLenMaxText}
-                          </span>
-                        </td>
-                        <td className="py-2 px-1.5 text-[#141413] break-words">
-                          {lengthMath.garmentText}
-                          {isLinen && (
-                            <span className="block text-[9px] font-sans text-[#6B665E]">
-                              post-wash
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
-                          {lengthMath.diffText}
-                        </td>
-                        <td
-                          className="py-2 px-2 text-right font-sans font-bold break-words"
-                          style={{
-                            color: TONE_HEX[activeVerdict.callouts[3].tone],
-                          }}
-                        >
-                          {activeVerdict.rendered_hem_landing}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                          {/* Row 2: Waist */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413]">
+                              Waist
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                Natural taper
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E]">
+                              {wWaistMath.bodyText}
+                              {isEstProfile && (
+                                <span className="block text-[9px] font-sans text-[#C84B31]">
+                                  (Est.)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413]">
+                              {wWaistMath.garmentText}
+                              {wDetail.waistEstimated && (
+                                <span className="block text-[9px] font-sans text-[#C84B31]">
+                                  (Est.)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413]">
+                              {wWaistMath.diffText}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold"
+                              style={{ color: TONE_HEX[wDetail.waistTone] }}
+                            >
+                              {TONE_VERDICT_TEXT[wDetail.waistTone]}
+                            </td>
+                          </tr>
 
-                  <div
-                    className="px-3 py-2 bg-[#F3EFE6] border-t border-[#141413]/20 text-[10px] text-[#6B665E] leading-relaxed"
-                    data-testid="tailor-math-reach-footnote"
-                  >
-                    <strong className="text-[#141413]">
-                      Drop-Shoulder Reach:
-                    </strong>{' '}
-                    Half shoulder + sleeve (
-                    <span className="font-mono-tabular font-bold text-[#141413]">
-                      {reachFormula.halfShoulderText} + {reachFormula.sleeveText}{' '}
-                      = {reachFormula.totalText}
-                    </span>
-                    ).
-                  </div>
+                          {/* Row 3: Hip / Slit */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413]">
+                              Hip / Slit
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                {wDetail.hipNonBlocking
+                                  ? 'Flared / Free'
+                                  : 'Side-slit zone'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E]">
+                              {wHipMath.bodyText}
+                              {isEstProfile && (
+                                <span className="block text-[9px] font-sans text-[#C84B31]">
+                                  (Est.)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413]">
+                              {wDetail.hipNonBlocking
+                                ? 'Flared'
+                                : wHipMath.garmentText}
+                              {!wDetail.hipNonBlocking &&
+                                wDetail.hipEstimated && (
+                                  <span className="block text-[9px] font-sans text-[#C84B31]">
+                                    (Est.)
+                                  </span>
+                                )}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413]">
+                              {wDetail.hipNonBlocking
+                                ? 'Non-blocking'
+                                : wHipMath.diffText}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold"
+                              style={{ color: TONE_HEX[wDetail.hipTone] }}
+                            >
+                              {wDetail.hipNonBlocking
+                                ? 'Free Sweep'
+                                : TONE_VERDICT_TEXT[wDetail.hipTone]}
+                            </td>
+                          </tr>
+
+                          {/* Row 4: Length & Hem */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413]">
+                              Length
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                Height ratio
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E]">
+                              {womenProfile.heightCm} cm
+                              <span className="block text-[9px] font-sans text-[#6B665E]">
+                                frame
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413]">
+                              {formatMeasure(wDetail.effectiveLengthCm, unit)}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413]">
+                              {Math.round(wDetail.hemRatio * 100)}% ht
+                            </td>
+                            <td className="py-2 px-2 text-right font-sans font-bold text-[#166534]">
+                              {wDetail.hemLanding}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div className="px-3 py-2 bg-[#F3EFE6] border-t border-[#141413]/20 text-[10px] text-[#6B665E] leading-relaxed">
+                        <strong className="text-[#141413]">
+                          Cut-Aware Rule:
+                        </strong>{' '}
+                        {womenGarmentType === 'straight_kurti'
+                          ? 'Straight Kurtis enforce ease across Bust, Waist, and Hip/Slit opening so side slits never pull.'
+                          : womenGarmentType === 'aline_kurti'
+                          ? 'A-Line Kurtis fit by Bust & Shoulder while the flared skirt sweeps freely over hips.'
+                          : 'Tops fit by Bust & Waist and evaluate hem landing against your height.'}
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <table className="w-full table-fixed text-left border-collapse text-[10px] sm:text-[11px]">
+                        <thead>
+                          <tr className="bg-[#F3EFE6] border-b border-[#141413]/25 text-[9px] uppercase tracking-wider text-[#6B665E]">
+                            <th className="py-2 px-2 font-bold w-[22%]">
+                              Zone
+                            </th>
+                            <th className="py-2 px-1.5 font-bold w-[22%]">
+                              Your Body
+                            </th>
+                            <th className="py-2 px-1.5 font-bold w-[18%]">
+                              Size {selectedSize}
+                            </th>
+                            <th className="py-2 px-1.5 font-bold w-[18%]">
+                              Diff
+                            </th>
+                            <th className="py-2 px-2 font-bold text-right w-[20%]">
+                              Verdict
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#141413]/15 font-mono-tabular">
+                          {/* Row 1: Chest */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
+                              Chest
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                {garment.category === 'shirt'
+                                  ? 'Woven ease'
+                                  : 'Knit ease'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E] break-words">
+                              {chestMath.bodyText}
+                              {isEstProfile && (
+                                <span className="block text-[9px] font-sans text-[#C84B31]">
+                                  (Est.)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413] break-words">
+                              {chestMath.garmentText}
+                              {isLinen && (
+                                <span className="block text-[9px] font-sans text-[#6B665E]">
+                                  post-wash
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
+                              {chestMath.diffText}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold break-words"
+                              style={{
+                                color:
+                                  TONE_HEX[activeVerdict.callouts[0].tone],
+                              }}
+                            >
+                              {
+                                TONE_VERDICT_TEXT[
+                                  activeVerdict.callouts[0].tone
+                                ]
+                              }
+                            </td>
+                          </tr>
+
+                          {/* Row 2: Shoulder */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
+                              Shoulder
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                Seam-to-seam
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E] break-words">
+                              {shoulderMath.bodyText}
+                              {isEstProfile && (
+                                <span className="block text-[9px] font-sans text-[#C84B31]">
+                                  (Est.)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413] break-words">
+                              {shoulderMath.garmentText}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
+                              {shoulderMath.diffText}
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                (
+                                {formatUnitValue(
+                                  shoulderPerSideDisplay,
+                                  unit,
+                                  {
+                                    signed: true,
+                                  }
+                                )}
+                                /side)
+                              </span>
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold break-words"
+                              style={{
+                                color:
+                                  TONE_HEX[activeVerdict.callouts[1].tone],
+                              }}
+                            >
+                              {
+                                TONE_VERDICT_TEXT[
+                                  activeVerdict.callouts[1].tone
+                                ]
+                              }
+                            </td>
+                          </tr>
+
+                          {/* Row 3: Sleeve Reach */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
+                              Reach
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                {garment.category === 'shirt'
+                                  ? 'CB to wrist'
+                                  : 'CB to bicep'}
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E] break-words">
+                              {formatUnitValue(bodyReachDisplay, unit)}
+                              <span className="block text-[9px] font-sans text-[#C84B31]">
+                                (Est.)
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413] break-words">
+                              {reachFormula.totalText}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
+                              {formatUnitValue(reachDiffDisplay, unit, {
+                                signed: true,
+                              })}
+                              {garment.category === 'tshirt' && (
+                                <span className="block text-[9px] font-sans font-normal text-[#6B665E]">
+                                  {Math.round(
+                                    activeVerdict.upper_arm_coverage_ratio * 100
+                                  )}
+                                  % arm
+                                </span>
+                              )}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold break-words"
+                              style={{
+                                color:
+                                  TONE_HEX[activeVerdict.callouts[2].tone],
+                              }}
+                            >
+                              {
+                                TONE_VERDICT_TEXT[
+                                  activeVerdict.callouts[2].tone
+                                ]
+                              }
+                            </td>
+                          </tr>
+
+                          {/* Row 4: Garment Length */}
+                          <tr>
+                            <td className="py-2 px-2 font-sans font-bold text-[#141413] break-words">
+                              Length
+                              <span className="block text-[9px] font-normal text-[#6B665E]">
+                                HPS to hem
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#6B665E] break-words">
+                              {lengthMath.bodyText}{' '}
+                              <span className="font-sans text-[9px] text-[#C84B31]">
+                                (Est.)
+                              </span>
+                              <span className="block text-[8px] font-sans text-[#6B665E]">
+                                {targetLenMinText}–{targetLenMaxText}
+                              </span>
+                            </td>
+                            <td className="py-2 px-1.5 text-[#141413] break-words">
+                              {lengthMath.garmentText}
+                              {isLinen && (
+                                <span className="block text-[9px] font-sans text-[#6B665E]">
+                                  post-wash
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-1.5 font-bold text-[#141413] break-words">
+                              {lengthMath.diffText}
+                            </td>
+                            <td
+                              className="py-2 px-2 text-right font-sans font-bold break-words"
+                              style={{
+                                color:
+                                  TONE_HEX[activeVerdict.callouts[3].tone],
+                              }}
+                            >
+                              {activeVerdict.rendered_hem_landing}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+
+                      <div
+                        className="px-3 py-2 bg-[#F3EFE6] border-t border-[#141413]/20 text-[10px] text-[#6B665E] leading-relaxed"
+                        data-testid="tailor-math-reach-footnote"
+                      >
+                        <strong className="text-[#141413]">
+                          Drop-Shoulder Reach:
+                        </strong>{' '}
+                        Half shoulder + sleeve (
+                        <span className="font-mono-tabular font-bold text-[#141413]">
+                          {reachFormula.halfShoulderText} +{' '}
+                          {reachFormula.sleeveText} = {reachFormula.totalText}
+                        </span>
+                        ).
+                      </div>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -753,27 +1062,18 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
         </div>
       </div>
 
-      {/* MOBILE BOTTOM FOOTER (< 900px): Twin Yellow Pills Side-by-Side (Frame 3: "See in 2D" | "See in 3D") */}
+      {/* MOBILE BOTTOM FOOTER (< 900px): Single Full-Width Yellow Pill CTA */}
       <div
-        className="min-[900px]:hidden px-4 py-3.5 bg-[#FBF9F5] border-t-[1.5px] border-[#141413] grid grid-cols-2 gap-3"
-        data-testid="mobile-verdict-2d-3d-pills"
+        className="min-[900px]:hidden px-4 py-3.5 bg-[#FBF9F5] border-t-[1.5px] border-[#141413]"
+        data-testid="mobile-verdict-blueprint-footer"
       >
         <button
           type="button"
           onClick={onSeeIn2D}
-          data-testid="verdict-see-in-2d-btn"
-          className="py-2.5 px-4 rounded-full bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] font-serif-editorial font-bold text-sm shadow-[2px_2px_0px_#141413] active:translate-y-[1px] transition-all cursor-pointer text-center"
+          data-testid="verdict-inspect-blueprint-btn"
+          className="w-full py-2.5 px-4 rounded-full bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] font-serif-editorial font-bold text-sm shadow-[2px_2px_0px_#141413] active:translate-y-[1px] transition-all cursor-pointer text-center"
         >
-          See in 2D
-        </button>
-
-        <button
-          type="button"
-          onClick={onSeeIn3D}
-          data-testid="verdict-see-in-3d-btn"
-          className="py-2.5 px-4 rounded-full bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] font-serif-editorial font-bold text-sm shadow-[2px_2px_0px_#141413] active:translate-y-[1px] transition-all cursor-pointer text-center"
-        >
-          See in 3D
+          Inspect Blueprint (Front · Side · Back)
         </button>
       </div>
     </section>

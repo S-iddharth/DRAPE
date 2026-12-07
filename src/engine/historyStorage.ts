@@ -4,10 +4,19 @@ import {
   FitPassport,
   GarmentSKU,
   MeasurementUnit,
+  WomenBodyProfile,
 } from '../types/fit';
+import { DEFAULT_WOMEN_BODY_PROFILE } from '../data/catalog';
 import { analyzeGarmentFit, resolveFabricProfile } from './fitPhysics';
+import {
+  analyzeWomenGarmentFit,
+  mapPreferenceToWomenFitStyle,
+} from '../utils/womenFitPhysics';
 
 export const CALIBRATED_STORAGE_KEY = 'drape_profile_calibrated';
+export const FIT_MODE_STORAGE_KEY = 'drape_fit_mode';
+export const WOMEN_PASSPORT_STORAGE_KEY = 'drape_women_passport_v1';
+export const WOMEN_CALIBRATED_STORAGE_KEY = 'drape_women_calibrated_v1';
 export const HISTORY_STORAGE_KEY = 'drape_history';
 export const MAX_HISTORY_ITEMS = 20;
 
@@ -49,20 +58,29 @@ export function deleteHistoryItemFromList(
 }
 
 export function buildGarmentFromHistoryItem(item: DrapeHistoryItem): GarmentSKU {
+  const isWomen = item.fitMode === 'womens';
   return {
     id: item.id,
     brand: 'SAVED CLOSET',
     title: item.title,
-    subtitle:
-      item.garmentType === 'shirt'
-        ? 'Saved Shirt Chart'
-        : 'Saved T-Shirt Chart',
+    subtitle: isWomen
+      ? item.womenGarmentType === 'straight_kurti'
+        ? 'Saved Straight Kurti Chart'
+        : item.womenGarmentType === 'aline_kurti'
+        ? 'Saved A-Line Kurti Chart'
+        : 'Saved Top Chart'
+      : item.garmentType === 'shirt'
+      ? 'Saved Shirt Chart'
+      : 'Saved T-Shirt Chart',
     category: item.garmentType,
+    women_garment_type: item.womenGarmentType,
+    women_default_fit:
+      item.womenFitStyle ?? mapPreferenceToWomenFitStyle(item.fitStyle),
     sleeve_style:
       item.garmentType === 'shirt' ? 'full-sleeve' : 'half-sleeve',
     fabric_profile: resolveFabricProfile(item.garmentType, item.fabric),
     default_intended_fit: item.fitStyle,
-    style_tags: [item.fitStyle],
+    style_tags: [item.womenFitStyle ?? item.fitStyle],
     sizes: item.chartData,
   };
 }
@@ -70,9 +88,29 @@ export function buildGarmentFromHistoryItem(item: DrapeHistoryItem): GarmentSKU 
 export function recalculateHistoryItemForPassport(
   item: DrapeHistoryItem,
   passport: FitPassport,
-  unit: MeasurementUnit = 'cm'
+  unit: MeasurementUnit = 'cm',
+  womenProfile: WomenBodyProfile = DEFAULT_WOMEN_BODY_PROFILE
 ) {
   const garment = buildGarmentFromHistoryItem(item);
+  if (item.fitMode === 'womens') {
+    const wType = item.womenGarmentType ?? 'straight_kurti';
+    const wFit =
+      item.womenFitStyle ?? mapPreferenceToWomenFitStyle(item.fitStyle);
+    const analysis = analyzeWomenGarmentFit(
+      garment,
+      womenProfile,
+      wType,
+      wFit,
+      item.fabric,
+      unit
+    );
+    return {
+      garment,
+      analysis,
+      freshRecommendedSize: analysis.recommended_size,
+    };
+  }
+
   const analysis = analyzeGarmentFit(garment, passport, item.fitStyle, unit);
   return {
     garment,
@@ -80,3 +118,4 @@ export function recalculateHistoryItemForPassport(
     freshRecommendedSize: analysis.recommended_size,
   };
 }
+

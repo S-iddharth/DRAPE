@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   FabricOverride,
+  FitMode,
   FitPreference,
   GarmentCategory,
   GarmentGuideField,
@@ -8,13 +9,20 @@ import {
   MeasurementUnit,
   SizeLabel,
   SizeSpec,
+  WomenFitStyle,
+  WomenGarmentType,
 } from '../types/fit';
+import { SamplePresetKey } from '../data/catalog';
 import {
   convertCmToUnit,
   convertUnitToCm,
   formatMeasure,
   parseRawSizeChartTextLocally,
 } from '../engine/fitPhysics';
+import {
+  parseWomenRawSizeChartTextLocally,
+  resolveWomenRowSpec,
+} from '../utils/womenFitPhysics';
 import { MeasurementGuideDiagram } from './MeasurementGuideDiagram';
 import {
   AlertCircle,
@@ -28,12 +36,17 @@ import {
 } from 'lucide-react';
 
 interface ScanHubScreenProps {
+  fitMode: FitMode;
   garment: GarmentSKU;
   hasLoadedChart: boolean;
   garmentType: GarmentCategory;
   onChangeGarmentType: (type: GarmentCategory) => void;
+  womenGarmentType: WomenGarmentType;
+  onChangeWomenGarmentType: (type: WomenGarmentType) => void;
   targetPreference: FitPreference;
   onChangeTargetPreference: (pref: FitPreference) => void;
+  womenFitStyle: WomenFitStyle;
+  onChangeWomenFitStyle: (style: WomenFitStyle) => void;
   fabricOverride: FabricOverride;
   onChangeFabricOverride: (override: FabricOverride) => void;
   onLoadSizeChart: (
@@ -41,9 +54,11 @@ interface ScanHubScreenProps {
     title?: string,
     category?: GarmentCategory,
     intendedFit?: FitPreference,
-    explicitSize?: SizeLabel
+    explicitSize?: SizeLabel,
+    womenType?: WomenGarmentType,
+    womenStyle?: WomenFitStyle
   ) => void;
-  onApplySamplePreset: (presetKey: 'oversized_tee' | 'slim_oxford') => void;
+  onApplySamplePreset: (presetKey: SamplePresetKey) => void;
   onClearChart: () => void;
   onGetMySize: () => void;
   unit: MeasurementUnit;
@@ -55,13 +70,24 @@ const FABRIC_LABELS: Record<FabricOverride, string> = {
   linen: 'Pure Linen (-2.5cm Wash)',
 };
 
+const WOMEN_GARMENT_OPTIONS: { id: WomenGarmentType; label: string }[] = [
+  { id: 'top', label: 'Top' },
+  { id: 'straight_kurti', label: 'Straight Kurti' },
+  { id: 'aline_kurti', label: 'A-Line Kurti' },
+];
+
 export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
+  fitMode,
   garment,
   hasLoadedChart,
   garmentType,
   onChangeGarmentType,
+  womenGarmentType,
+  onChangeWomenGarmentType,
   targetPreference,
   onChangeTargetPreference,
+  womenFitStyle,
+  onChangeWomenFitStyle,
   fabricOverride,
   onChangeFabricOverride,
   onLoadSizeChart,
@@ -87,11 +113,19 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
   const [rawChartText, setRawChartText] = useState<string>('');
 
   // Own cloth check state
-  const [ownSizeLabel, setOwnSizeLabel] = useState<SizeLabel>('L');
+  const [ownSizeLabel, setOwnSizeLabel] = useState<SizeLabel>('M');
   const [ownChestMode, setOwnChestMode] = useState<'half' | 'full'>('half');
-  const [ownFullChestCm, setOwnFullChestCm] = useState<number>(116);
-  const [ownShoulderCm, setOwnShoulderCm] = useState<number>(53.5);
-  const [ownLengthCm, setOwnLengthCm] = useState<number>(73.0);
+  const [ownFullChestCm, setOwnFullChestCm] = useState<number>(
+    fitMode === 'womens' ? 98 : 116
+  );
+  const [ownFullWaistCm, setOwnFullWaistCm] = useState<number>(88);
+  const [ownFullHipCm, setOwnFullHipCm] = useState<number>(106);
+  const [ownShoulderCm, setOwnShoulderCm] = useState<number>(
+    fitMode === 'womens' ? 39.0 : 53.5
+  );
+  const [ownLengthCm, setOwnLengthCm] = useState<number>(
+    fitMode === 'womens' ? 110.0 : 73.0
+  );
   const [ownSleeveCm, setOwnSleeveCm] = useState<number>(
     garmentType === 'shirt' ? 63.0 : 23.5
   );
@@ -169,7 +203,8 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
           mode: 'image',
           imageBase64: base64Data,
           mimeType: file.type || 'image/png',
-          garmentType,
+          garmentType: fitMode === 'womens' ? womenGarmentType : garmentType,
+          fitMode,
         }),
       });
 
@@ -210,7 +245,10 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
     setIsParsingChart(true);
     setParseFeedback(null);
 
-    const localParsed = parseRawSizeChartTextLocally(rawChartText, garmentType);
+    const localParsed =
+      fitMode === 'womens'
+        ? parseWomenRawSizeChartTextLocally(rawChartText, womenGarmentType)
+        : parseRawSizeChartTextLocally(rawChartText, garmentType);
 
     try {
       const response = await fetch('/api/extract-chart', {
@@ -219,7 +257,8 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
         body: JSON.stringify({
           mode: 'text',
           rawText: rawChartText,
-          garmentType,
+          garmentType: fitMode === 'womens' ? womenGarmentType : garmentType,
+          fitMode,
         }),
       });
 
@@ -246,7 +285,9 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
       setParseFeedback({
         type: 'error',
         message:
-          'Format each row like "M: 112 48 72 23" or tap "Try sample ▾" below.',
+          fitMode === 'womens'
+            ? 'Format each row like "M: 38 34 40 44" (Bust Waist Hip Length) or tap "Try sample ▾" below.'
+            : 'Format each row like "M: 112 48 72 23" or tap "Try sample ▾" below.',
       });
     }
     setIsParsingChart(false);
@@ -255,6 +296,43 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
   const handleApplyOwnCloth = () => {
     const sizeOrder: SizeLabel[] = ['XS', 'S', 'M', 'L', 'XL', 'XXL'];
     const baseIdx = sizeOrder.indexOf(ownSizeLabel);
+
+    if (fitMode === 'womens') {
+      const graded: SizeSpec[] = sizeOrder.map((sz, idx) => {
+        const step = idx - baseIdx;
+        const b = Math.round((ownFullChestCm + step * 5) * 10) / 10;
+        const w = Math.round((ownFullWaistCm + step * 5) * 10) / 10;
+        const h = Math.round((ownFullHipCm + step * 5.5) * 10) / 10;
+        return {
+          size: sz,
+          chest_cm: b,
+          bust_cm: b,
+          waist_cm: w,
+          hip_cm: h,
+          shoulder_cm: Math.round((ownShoulderCm + step * 1.4) * 10) / 10,
+          length_cm: Math.round((ownLengthCm + step * 1.5) * 10) / 10,
+          sleeve_cm: womenGarmentType === 'top' ? 19.5 : 44.0,
+        };
+      });
+      const labelName =
+        womenGarmentType === 'top'
+          ? 'Top'
+          : womenGarmentType === 'aline_kurti'
+          ? 'A-Line Kurti'
+          : 'Straight Kurti';
+      onLoadSizeChart(
+        graded,
+        `My Own ${labelName} (${ownSizeLabel})`,
+        womenGarmentType === 'top' ? 'tshirt' : 'shirt',
+        targetPreference,
+        ownSizeLabel,
+        womenGarmentType,
+        womenFitStyle
+      );
+      setActiveUtilityDrawer('none');
+      return;
+    }
+
     const graded: SizeSpec[] = sizeOrder.map((sz, idx) => {
       const step = idx - baseIdx;
       return {
@@ -277,17 +355,36 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
 
   const handleCellEdit = (
     sizeIndex: number,
-    field: 'chest_cm' | 'shoulder_cm' | 'length_cm' | 'sleeve_cm',
+    field:
+      | 'chest_cm'
+      | 'bust_cm'
+      | 'waist_cm'
+      | 'hip_cm'
+      | 'shoulder_cm'
+      | 'length_cm'
+      | 'sleeve_cm',
     rawDisplayVal: number
   ) => {
     const valCm = convertUnitToCm(rawDisplayVal, unit);
+    const isCircumferenceField =
+      field === 'chest_cm' ||
+      field === 'bust_cm' ||
+      field === 'waist_cm' ||
+      field === 'hip_cm';
+    const fullValCm =
+      isCircumferenceField && tableChestMode === 'half' ? valCm * 2 : valCm;
+    const rounded = Math.round(fullValCm * 10) / 10;
+
     const updatedSizes = garment.sizes.map((row, idx) => {
       if (idx !== sizeIndex) return row;
-      if (field === 'chest_cm') {
-        const fullChest = tableChestMode === 'half' ? valCm * 2 : valCm;
-        return { ...row, chest_cm: Math.round(fullChest * 10) / 10 };
+      if (field === 'chest_cm' || field === 'bust_cm') {
+        return {
+          ...row,
+          chest_cm: rounded,
+          bust_cm: rounded,
+        };
       }
-      return { ...row, [field]: Math.round(valCm * 10) / 10 };
+      return { ...row, [field]: rounded };
     });
     onLoadSizeChart(updatedSizes, garment.title);
   };
@@ -476,7 +573,11 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
               rows={3}
               value={rawChartText}
               onChange={(e) => setRawChartText(e.target.value)}
-              placeholder="Paste size rows (e.g. S: 40 18 28 24 / M: 42 18.5 29 24.5)..."
+              placeholder={
+                fitMode === 'womens'
+                  ? 'Paste kurti/top rows (e.g. S: 36 32 38 44 / M: 38 34 40 44)...'
+                  : 'Paste size rows (e.g. S: 40 18 28 24 / M: 42 18.5 29 24.5)...'
+              }
               aria-label="Paste size chart text"
               className="w-full border-[1.5px] border-[#141413] rounded-xl bg-[#FBF9F5] p-2.5 text-xs font-mono-tabular text-[#141413] placeholder:text-[#141413]/45 focus:outline-none"
             />
@@ -494,58 +595,114 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
           </div>
         )}
 
-        {/* Utility Link 2 Drawer: Try sample ▾ */}
+        {/* Utility Link 2 Drawer: Try sample ▾ (Mode-Specific Samples!) */}
         {activeUtilityDrawer === 'try_sample' && (
           <div
             className="bg-white border-[1.5px] border-[#141413] rounded-2xl p-3 space-y-2"
             data-testid="drawer-try-sample"
           >
             <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#141413]/70 font-bold">
-              1-Tap Sample Size Charts
+              1-Tap Sample Size Charts (
+              {fitMode === 'womens' ? "Women's" : "Men's / Unisex"})
             </span>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  onApplySamplePreset('oversized_tee');
-                  setActiveUtilityDrawer('none');
-                  setParseFeedback(null);
-                }}
-                data-testid="sample-btn-oversized-tee"
-                className="w-full py-2 px-3 rounded-xl border-[1.5px] border-[#141413] bg-[#FBF9F5] hover:bg-[#F5C542] text-left flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div>
-                  <span className="block text-xs font-bold text-[#141413]">
-                    Heavyweight Oversized Tee
-                  </span>
-                  <span className="block text-[10px] font-mono-tabular text-[#141413]/70">
-                    Drop-Shoulder Boxy Block · XS–XXL
-                  </span>
-                </div>
-                <span className="text-xs font-bold text-[#C84B31]">Load →</span>
-              </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  onApplySamplePreset('slim_oxford');
-                  setActiveUtilityDrawer('none');
-                  setParseFeedback(null);
-                }}
-                data-testid="sample-btn-slim-oxford"
-                className="w-full py-2 px-3 rounded-xl border-[1.5px] border-[#141413] bg-[#FBF9F5] hover:bg-[#F5C542] text-left flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <div>
-                  <span className="block text-xs font-bold text-[#141413]">
-                    Slim Oxford Shirt
+            {fitMode === 'womens' ? (
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplySamplePreset('straight_kurti');
+                    setActiveUtilityDrawer('none');
+                    setParseFeedback(null);
+                  }}
+                  data-testid="sample-btn-straight-kurti"
+                  className="w-full py-2 px-3 rounded-xl border-[1.5px] border-[#141413] bg-[#FBF9F5] hover:bg-[#F5C542] text-left flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <div>
+                    <span className="block text-xs font-bold text-[#141413]">
+                      Straight Cotton Kurti (Biba/W style)
+                    </span>
+                    <span className="block text-[10px] font-mono-tabular text-[#141413]/70">
+                      Bust, Waist, Hip, Shoulder &amp; Length · XS–XXL
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-[#C84B31]">
+                    Load →
                   </span>
-                  <span className="block text-[10px] font-mono-tabular text-[#141413]/70">
-                    Tailored Woven Collar &amp; Cuff · XS–XXL
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplySamplePreset('everyday_top');
+                    setActiveUtilityDrawer('none');
+                    setParseFeedback(null);
+                  }}
+                  data-testid="sample-btn-everyday-top"
+                  className="w-full py-2 px-3 rounded-xl border-[1.5px] border-[#141413] bg-[#FBF9F5] hover:bg-[#F5C542] text-left flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <div>
+                    <span className="block text-xs font-bold text-[#141413]">
+                      Fitted Everyday Top
+                    </span>
+                    <span className="block text-[10px] font-mono-tabular text-[#141413]/70">
+                      Tailored Bust &amp; Waist Block · XS–XL
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-[#C84B31]">
+                    Load →
                   </span>
-                </div>
-                <span className="text-xs font-bold text-[#C84B31]">Load →</span>
-              </button>
-            </div>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplySamplePreset('oversized_tee');
+                    setActiveUtilityDrawer('none');
+                    setParseFeedback(null);
+                  }}
+                  data-testid="sample-btn-oversized-tee"
+                  className="w-full py-2 px-3 rounded-xl border-[1.5px] border-[#141413] bg-[#FBF9F5] hover:bg-[#F5C542] text-left flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <div>
+                    <span className="block text-xs font-bold text-[#141413]">
+                      Heavyweight Oversized Tee
+                    </span>
+                    <span className="block text-[10px] font-mono-tabular text-[#141413]/70">
+                      Drop-Shoulder Boxy Block · XS–XXL
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-[#C84B31]">
+                    Load →
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onApplySamplePreset('slim_oxford');
+                    setActiveUtilityDrawer('none');
+                    setParseFeedback(null);
+                  }}
+                  data-testid="sample-btn-slim-oxford"
+                  className="w-full py-2 px-3 rounded-xl border-[1.5px] border-[#141413] bg-[#FBF9F5] hover:bg-[#F5C542] text-left flex items-center justify-between transition-colors cursor-pointer"
+                >
+                  <div>
+                    <span className="block text-xs font-bold text-[#141413]">
+                      Slim Oxford Shirt
+                    </span>
+                    <span className="block text-[10px] font-mono-tabular text-[#141413]/70">
+                      Tailored Woven Collar &amp; Cuff · XS–XXL
+                    </span>
+                  </div>
+                  <span className="text-xs font-bold text-[#C84B31]">
+                    Load →
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -573,12 +730,14 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
               </select>
             </div>
 
-            <MeasurementGuideDiagram
-              mode="garment"
-              garmentType={garmentType}
-              activeField={activeGuideField}
-              compact
-            />
+            {fitMode === 'mens' && (
+              <MeasurementGuideDiagram
+                mode="garment"
+                garmentType={garmentType}
+                activeField={activeGuideField}
+                compact
+              />
+            )}
 
             <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5 space-y-2">
               <div className="flex items-center justify-between">
@@ -586,7 +745,9 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
                   htmlFor="scan-own-chest"
                   className="text-xs font-bold text-[#141413] inline-flex items-center gap-1"
                 >
-                  <span>Chest ({unit})</span>
+                  <span>
+                    {fitMode === 'womens' ? 'Bust' : 'Chest'} ({unit})
+                  </span>
                   <HelpCircle className="w-3 h-3 text-[#141413]/60" />
                 </label>
                 <div className="inline-flex border border-[#141413] rounded bg-white p-0.5 text-[10px] font-mono-tabular">
@@ -640,71 +801,158 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
-                <label
-                  htmlFor="scan-own-shoulder"
-                  className="block text-[10px] font-bold mb-1"
-                >
-                  Shoulder ({unit})
-                </label>
-                <input
-                  id="scan-own-shoulder"
-                  type="number"
-                  step="0.5"
-                  value={convertCmToUnit(ownShoulderCm, unit)}
-                  onFocus={() => setActiveGuideField('shoulder')}
-                  onChange={(e) =>
-                    setOwnShoulderCm(
-                      convertUnitToCm(Number(e.target.value) || 0, unit)
-                    )
-                  }
-                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
-                />
+            {fitMode === 'womens' ? (
+              <div className="grid grid-cols-3 gap-2">
+                <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                  <label
+                    htmlFor="scan-own-waist"
+                    className="block text-[10px] font-bold mb-1"
+                  >
+                    Waist ({unit})
+                  </label>
+                  <input
+                    id="scan-own-waist"
+                    type="number"
+                    step="0.5"
+                    value={convertCmToUnit(
+                      ownChestMode === 'half'
+                        ? ownFullWaistCm / 2
+                        : ownFullWaistCm,
+                      unit
+                    )}
+                    onChange={(e) => {
+                      const cm = convertUnitToCm(
+                        Number(e.target.value) || 0,
+                        unit
+                      );
+                      setOwnFullWaistCm(
+                        Math.round(
+                          (ownChestMode === 'half' ? cm * 2 : cm) * 10
+                        ) / 10
+                      );
+                    }}
+                    className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                  />
+                </div>
+                <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                  <label
+                    htmlFor="scan-own-hip"
+                    className="block text-[10px] font-bold mb-1"
+                  >
+                    Hip ({unit})
+                  </label>
+                  <input
+                    id="scan-own-hip"
+                    type="number"
+                    step="0.5"
+                    value={convertCmToUnit(
+                      ownChestMode === 'half'
+                        ? ownFullHipCm / 2
+                        : ownFullHipCm,
+                      unit
+                    )}
+                    onChange={(e) => {
+                      const cm = convertUnitToCm(
+                        Number(e.target.value) || 0,
+                        unit
+                      );
+                      setOwnFullHipCm(
+                        Math.round(
+                          (ownChestMode === 'half' ? cm * 2 : cm) * 10
+                        ) / 10
+                      );
+                    }}
+                    className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                  />
+                </div>
+                <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                  <label
+                    htmlFor="scan-own-w-length"
+                    className="block text-[10px] font-bold mb-1"
+                  >
+                    Length ({unit})
+                  </label>
+                  <input
+                    id="scan-own-w-length"
+                    type="number"
+                    step="0.5"
+                    value={convertCmToUnit(ownLengthCm, unit)}
+                    onChange={(e) =>
+                      setOwnLengthCm(
+                        convertUnitToCm(Number(e.target.value) || 0, unit)
+                      )
+                    }
+                    className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                  />
+                </div>
               </div>
-              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
-                <label
-                  htmlFor="scan-own-length"
-                  className="block text-[10px] font-bold mb-1"
-                >
-                  Length ({unit})
-                </label>
-                <input
-                  id="scan-own-length"
-                  type="number"
-                  step="0.5"
-                  value={convertCmToUnit(ownLengthCm, unit)}
-                  onFocus={() => setActiveGuideField('length')}
-                  onChange={(e) =>
-                    setOwnLengthCm(
-                      convertUnitToCm(Number(e.target.value) || 0, unit)
-                    )
-                  }
-                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
-                />
+            ) : (
+              <div className="grid grid-cols-3 gap-2">
+                <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                  <label
+                    htmlFor="scan-own-shoulder"
+                    className="block text-[10px] font-bold mb-1"
+                  >
+                    Shoulder ({unit})
+                  </label>
+                  <input
+                    id="scan-own-shoulder"
+                    type="number"
+                    step="0.5"
+                    value={convertCmToUnit(ownShoulderCm, unit)}
+                    onFocus={() => setActiveGuideField('shoulder')}
+                    onChange={(e) =>
+                      setOwnShoulderCm(
+                        convertUnitToCm(Number(e.target.value) || 0, unit)
+                      )
+                    }
+                    className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                  />
+                </div>
+                <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                  <label
+                    htmlFor="scan-own-length"
+                    className="block text-[10px] font-bold mb-1"
+                  >
+                    Length ({unit})
+                  </label>
+                  <input
+                    id="scan-own-length"
+                    type="number"
+                    step="0.5"
+                    value={convertCmToUnit(ownLengthCm, unit)}
+                    onFocus={() => setActiveGuideField('length')}
+                    onChange={(e) =>
+                      setOwnLengthCm(
+                        convertUnitToCm(Number(e.target.value) || 0, unit)
+                      )
+                    }
+                    className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                  />
+                </div>
+                <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                  <label
+                    htmlFor="scan-own-sleeve"
+                    className="block text-[10px] font-bold mb-1"
+                  >
+                    Sleeve ({unit})
+                  </label>
+                  <input
+                    id="scan-own-sleeve"
+                    type="number"
+                    step="0.5"
+                    value={convertCmToUnit(ownSleeveCm, unit)}
+                    onFocus={() => setActiveGuideField('sleeve')}
+                    onChange={(e) =>
+                      setOwnSleeveCm(
+                        convertUnitToCm(Number(e.target.value) || 0, unit)
+                      )
+                    }
+                    className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                  />
+                </div>
               </div>
-              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
-                <label
-                  htmlFor="scan-own-sleeve"
-                  className="block text-[10px] font-bold mb-1"
-                >
-                  Sleeve ({unit})
-                </label>
-                <input
-                  id="scan-own-sleeve"
-                  type="number"
-                  step="0.5"
-                  value={convertCmToUnit(ownSleeveCm, unit)}
-                  onFocus={() => setActiveGuideField('sleeve')}
-                  onChange={(e) =>
-                    setOwnSleeveCm(
-                      convertUnitToCm(Number(e.target.value) || 0, unit)
-                    )
-                  }
-                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
-                />
-              </div>
-            </div>
+            )}
 
             <button
               type="button"
@@ -736,60 +984,113 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
             className="space-y-2.5 pt-3 border-t-[1.5px] border-[#141413]"
             data-testid="scan-extracted-controls"
           >
-            {/* Compact Two Selector Rows: [ T-Shirt | Shirt ] and [ Slim | Regular | Oversized ] */}
-            <div className="grid grid-cols-12 gap-2">
-              <div
-                className="col-span-5 grid grid-cols-2 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-xl"
-                role="group"
-                aria-label="Garment Type Selector"
-              >
-                <button
-                  type="button"
-                  onClick={() => onChangeGarmentType('tshirt')}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                    garmentType === 'tshirt'
-                      ? 'bg-[#141413] text-[#FBF9F5]'
-                      : 'text-[#141413] hover:bg-black/5'
-                  }`}
+            {fitMode === 'womens' ? (
+              /* WOMEN'S SELECTOR PILLS: [ Top | Straight Kurti | A-Line Kurti ] and [ Fitted | Regular | Relaxed ] */
+              <div className="space-y-2">
+                <div
+                  className="grid grid-cols-3 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-xl"
+                  role="group"
+                  aria-label="Women's Garment Type Selector"
+                  data-testid="womens-garment-type-selector"
                 >
-                  T-Shirt
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onChangeGarmentType('shirt')}
-                  className={`py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                    garmentType === 'shirt'
-                      ? 'bg-[#141413] text-[#FBF9F5]'
-                      : 'text-[#141413] hover:bg-black/5'
-                  }`}
-                >
-                  Shirt
-                </button>
-              </div>
-
-              <div
-                className="col-span-7 grid grid-cols-3 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-xl"
-                role="group"
-                aria-label="Fit Style Selector"
-              >
-                {(['slim', 'regular', 'oversized'] as FitPreference[]).map(
-                  (pref) => (
+                  {WOMEN_GARMENT_OPTIONS.map((opt) => (
                     <button
-                      key={pref}
+                      key={opt.id}
                       type="button"
-                      onClick={() => onChangeTargetPreference(pref)}
-                      className={`py-1.5 rounded-lg text-[11px] font-bold capitalize transition-all cursor-pointer ${
-                        targetPreference === pref
+                      onClick={() => onChangeWomenGarmentType(opt.id)}
+                      data-testid={`womens-cut-${opt.id}`}
+                      className={`py-1.5 px-1 rounded-lg text-[11px] font-bold transition-all whitespace-nowrap cursor-pointer ${
+                        womenGarmentType === opt.id
                           ? 'bg-[#141413] text-[#FBF9F5]'
                           : 'text-[#141413] hover:bg-black/5'
                       }`}
                     >
-                      {pref}
+                      {opt.label}
                     </button>
-                  )
-                )}
+                  ))}
+                </div>
+
+                <div
+                  className="grid grid-cols-3 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-xl"
+                  role="group"
+                  aria-label="Women's Fit Style Selector"
+                  data-testid="womens-fit-style-selector"
+                >
+                  {(['fitted', 'regular', 'relaxed'] as WomenFitStyle[]).map(
+                    (st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => onChangeWomenFitStyle(st)}
+                        data-testid={`womens-fit-style-${st}`}
+                        className={`py-1.5 rounded-lg text-[11px] font-bold capitalize transition-all cursor-pointer ${
+                          womenFitStyle === st
+                            ? 'bg-[#141413] text-[#FBF9F5]'
+                            : 'text-[#141413] hover:bg-black/5'
+                        }`}
+                      >
+                        {st}
+                      </button>
+                    )
+                  )}
+                </div>
               </div>
-            </div>
+            ) : (
+              /* MEN'S SELECTOR PILLS: [ T-Shirt | Shirt ] and [ Slim | Regular | Oversized ] */
+              <div className="grid grid-cols-12 gap-2">
+                <div
+                  className="col-span-5 grid grid-cols-2 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-xl"
+                  role="group"
+                  aria-label="Garment Type Selector"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onChangeGarmentType('tshirt')}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      garmentType === 'tshirt'
+                        ? 'bg-[#141413] text-[#FBF9F5]'
+                        : 'text-[#141413] hover:bg-black/5'
+                    }`}
+                  >
+                    T-Shirt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeGarmentType('shirt')}
+                    className={`py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
+                      garmentType === 'shirt'
+                        ? 'bg-[#141413] text-[#FBF9F5]'
+                        : 'text-[#141413] hover:bg-black/5'
+                    }`}
+                  >
+                    Shirt
+                  </button>
+                </div>
+
+                <div
+                  className="col-span-7 grid grid-cols-3 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-xl"
+                  role="group"
+                  aria-label="Fit Style Selector"
+                >
+                  {(['slim', 'regular', 'oversized'] as FitPreference[]).map(
+                    (pref) => (
+                      <button
+                        key={pref}
+                        type="button"
+                        onClick={() => onChangeTargetPreference(pref)}
+                        className={`py-1.5 rounded-lg text-[11px] font-bold capitalize transition-all cursor-pointer ${
+                          targetPreference === pref
+                            ? 'bg-[#141413] text-[#FBF9F5]'
+                            : 'text-[#141413] hover:bg-black/5'
+                        }`}
+                      >
+                        {pref}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Collapsed Accordion Links Underneath */}
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular font-semibold pt-0.5">
@@ -842,7 +1143,7 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
                           : 'text-[#141413]/70'
                       }`}
                     >
-                      Laid Flat
+                      Laid Flat (Half)
                     </button>
                     <button
                       type="button"
@@ -859,98 +1160,210 @@ export const ScanHubScreen: React.FC<ScanHubScreenProps> = ({
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs font-mono-tabular">
-                    <thead>
-                      <tr className="border-b border-[#141413]/20 text-[10px] uppercase text-[#141413]/70">
-                        <th className="py-1.5 px-1.5">Size</th>
-                        <th className="py-1.5 px-1.5">
-                          {tableChestMode === 'half' ? 'Half Chest' : 'Chest'}
-                        </th>
-                        <th className="py-1.5 px-1.5">Shoulder</th>
-                        <th className="py-1.5 px-1.5">Length</th>
-                        <th className="py-1.5 px-1.5">Sleeve</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#141413]/15">
-                      {garment.sizes.map((row, idx) => {
-                        const chestVal =
-                          tableChestMode === 'half'
-                            ? convertCmToUnit(row.chest_cm / 2, unit)
-                            : convertCmToUnit(row.chest_cm, unit);
-                        return (
-                          <tr key={row.size}>
-                            <td className="py-1 px-1.5 font-bold">
-                              {row.size}
-                            </td>
-                            <td className="py-1 px-1.5">
-                              <input
-                                type="number"
-                                step="0.5"
-                                aria-label={`${row.size} chest`}
-                                value={chestVal}
-                                onChange={(e) =>
-                                  handleCellEdit(
-                                    idx,
-                                    'chest_cm',
-                                    Number(e.target.value) || 0
-                                  )
-                                }
-                                className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
-                              />
-                            </td>
-                            <td className="py-1 px-1.5">
-                              <input
-                                type="number"
-                                step="0.5"
-                                aria-label={`${row.size} shoulder`}
-                                value={convertCmToUnit(row.shoulder_cm, unit)}
-                                onChange={(e) =>
-                                  handleCellEdit(
-                                    idx,
-                                    'shoulder_cm',
-                                    Number(e.target.value) || 0
-                                  )
-                                }
-                                className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
-                              />
-                            </td>
-                            <td className="py-1 px-1.5">
-                              <input
-                                type="number"
-                                step="0.5"
-                                aria-label={`${row.size} length`}
-                                value={convertCmToUnit(row.length_cm, unit)}
-                                onChange={(e) =>
-                                  handleCellEdit(
-                                    idx,
-                                    'length_cm',
-                                    Number(e.target.value) || 0
-                                  )
-                                }
-                                className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
-                              />
-                            </td>
-                            <td className="py-1 px-1.5">
-                              <input
-                                type="number"
-                                step="0.5"
-                                aria-label={`${row.size} sleeve`}
-                                value={convertCmToUnit(row.sleeve_cm, unit)}
-                                onChange={(e) =>
-                                  handleCellEdit(
-                                    idx,
-                                    'sleeve_cm',
-                                    Number(e.target.value) || 0
-                                  )
-                                }
-                                className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                  {fitMode === 'womens' ? (
+                    <table className="w-full text-left border-collapse text-xs font-mono-tabular">
+                      <thead>
+                        <tr className="border-b border-[#141413]/20 text-[10px] uppercase text-[#141413]/70">
+                          <th className="py-1.5 px-1">Size</th>
+                          <th className="py-1.5 px-1">
+                            {tableChestMode === 'half' ? 'Half Bust' : 'Bust'}
+                          </th>
+                          <th className="py-1.5 px-1">
+                            {tableChestMode === 'half' ? 'Half Waist' : 'Waist'}
+                          </th>
+                          <th className="py-1.5 px-1">
+                            {tableChestMode === 'half' ? 'Half Hip' : 'Hip'}
+                          </th>
+                          <th className="py-1.5 px-1">Length</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#141413]/15">
+                        {garment.sizes.map((row, idx) => {
+                          const resolved = resolveWomenRowSpec(
+                            row,
+                            womenGarmentType
+                          );
+                          const div = tableChestMode === 'half' ? 2 : 1;
+                          const bustVal = convertCmToUnit(
+                            resolved.rawBustCm / div,
+                            unit
+                          );
+                          const waistVal = convertCmToUnit(
+                            resolved.rawWaistCm / div,
+                            unit
+                          );
+                          const hipVal = convertCmToUnit(
+                            resolved.rawHipCm / div,
+                            unit
+                          );
+                          return (
+                            <tr key={row.size}>
+                              <td className="py-1 px-1 font-bold">
+                                {row.size}
+                              </td>
+                              <td className="py-1 px-1">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} bust`}
+                                  value={bustVal}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'bust_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-13 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                              <td className="py-1 px-1">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} waist`}
+                                  value={waistVal}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'waist_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-13 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                              <td className="py-1 px-1">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} hip`}
+                                  value={hipVal}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'hip_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-13 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                              <td className="py-1 px-1">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} length`}
+                                  value={convertCmToUnit(row.length_cm, unit)}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'length_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-13 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <table className="w-full text-left border-collapse text-xs font-mono-tabular">
+                      <thead>
+                        <tr className="border-b border-[#141413]/20 text-[10px] uppercase text-[#141413]/70">
+                          <th className="py-1.5 px-1.5">Size</th>
+                          <th className="py-1.5 px-1.5">
+                            {tableChestMode === 'half' ? 'Half Chest' : 'Chest'}
+                          </th>
+                          <th className="py-1.5 px-1.5">Shoulder</th>
+                          <th className="py-1.5 px-1.5">Length</th>
+                          <th className="py-1.5 px-1.5">Sleeve</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#141413]/15">
+                        {garment.sizes.map((row, idx) => {
+                          const chestVal =
+                            tableChestMode === 'half'
+                              ? convertCmToUnit(row.chest_cm / 2, unit)
+                              : convertCmToUnit(row.chest_cm, unit);
+                          return (
+                            <tr key={row.size}>
+                              <td className="py-1 px-1.5 font-bold">
+                                {row.size}
+                              </td>
+                              <td className="py-1 px-1.5">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} chest`}
+                                  value={chestVal}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'chest_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                              <td className="py-1 px-1.5">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} shoulder`}
+                                  value={convertCmToUnit(row.shoulder_cm, unit)}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'shoulder_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                              <td className="py-1 px-1.5">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} length`}
+                                  value={convertCmToUnit(row.length_cm, unit)}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'length_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                              <td className="py-1 px-1.5">
+                                <input
+                                  type="number"
+                                  step="0.5"
+                                  aria-label={`${row.size} sleeve`}
+                                  value={convertCmToUnit(row.sleeve_cm, unit)}
+                                  onChange={(e) =>
+                                    handleCellEdit(
+                                      idx,
+                                      'sleeve_cm',
+                                      Number(e.target.value) || 0
+                                    )
+                                  }
+                                  className="w-14 border border-[#141413]/50 rounded px-1 py-0.5 text-xs font-bold"
+                                />
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
                 </div>
               </div>
             )}

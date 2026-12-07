@@ -1,4 +1,51 @@
+export type FitMode = 'mens' | 'womens';
+
 export type FitPreference = 'slim' | 'regular' | 'oversized';
+
+export type WomenFitStyle = 'fitted' | 'regular' | 'relaxed';
+
+export type WomenGarmentType = 'top' | 'straight_kurti' | 'aline_kurti';
+
+export type WomenIndianSizeLabel =
+  | 'XS'
+  | 'S'
+  | 'M'
+  | 'L'
+  | 'XL'
+  | 'XXL'
+  | '3XL';
+
+export type WomenBodyProportion = 'balanced' | 'pear' | 'busty' | 'straight';
+
+export type WomenFabricBehavior = 'cotton' | 'stretchy' | 'linen';
+
+export type WomenKurtiHemLanding =
+  | 'High-Thigh'
+  | 'Above-Knee'
+  | 'Knee-Length'
+  | 'Below-Knee / Midi'
+  | 'Calf-Length';
+
+export type WomenTopHemLanding =
+  | 'Cropped'
+  | 'Waist-Skimming'
+  | 'Mid-Hip'
+  | 'Low-Hip / Tunic';
+
+export interface WomenBodyProfile {
+  heightCm: number;
+  bustCm: number;
+  waistCm: number;
+  hipCm: number;
+  shoulderCm?: number;
+  tier: 'sample' | 'tier1' | 'tier2';
+  indianSizeLabel?: WomenIndianSizeLabel;
+  bodyProportion?: WomenBodyProportion;
+  defaultFitStyle?: WomenFitStyle;
+  tier2Method?: 'body_tape' | 'favorite_garment';
+  calibratedFromLabel?: string;
+  updatedAt?: string;
+}
 
 export type FabricProfile =
   | 'non-stretch'
@@ -54,6 +101,13 @@ export interface SizeSpec {
   /** High-point shoulder (HPS) next to collar to bottom hem length in cm */
   length_cm: number;
   neck_cm?: number;
+  /** Optional Women's chart fields in cm (full circumference) */
+  bust_cm?: number;
+  waist_cm?: number;
+  hip_cm?: number;
+  bust?: number;
+  waist?: number;
+  hip?: number;
 }
 
 export interface GarmentSKU {
@@ -62,6 +116,8 @@ export interface GarmentSKU {
   title: string;
   subtitle: string;
   category: GarmentCategory;
+  women_garment_type?: WomenGarmentType;
+  women_default_fit?: WomenFitStyle;
   sleeve_style: SleeveStyle;
   fabric_profile: FabricProfile;
   default_intended_fit: FitPreference;
@@ -93,7 +149,13 @@ export interface FitPassport {
 }
 
 export interface FitMeterReading {
-  id: 'chest' | 'shoulders' | 'length_sleeves';
+  id:
+    | 'chest'
+    | 'shoulders'
+    | 'length_sleeves'
+    | 'bust_shoulder'
+    | 'waist'
+    | 'hip_hem';
   title: string;
   /** Normalized meter marker position from 0 (Tight/Short) to 50 (Ideal) to 100 (Loose/Long) */
   position_pct: number;
@@ -102,11 +164,42 @@ export interface FitMeterReading {
 }
 
 export interface AnatomicalCallout {
-  zone: 'chest' | 'shoulder' | 'sleeve' | 'length';
+  zone:
+    | 'chest'
+    | 'shoulder'
+    | 'sleeve'
+    | 'length'
+    | 'bust'
+    | 'waist'
+    | 'hip';
   label: string;
   metric_text: string;
   summary: string;
   tone: FitStatusTone;
+}
+
+export interface WomenZoneMathDetail {
+  effectiveBustCm: number;
+  effectiveWaistCm: number;
+  effectiveHipCm: number;
+  effectiveShoulderCm: number;
+  effectiveLengthCm: number;
+  deltaBustCm: number;
+  deltaWaistCm: number;
+  deltaHipCm: number;
+  deltaShoulderCm: number;
+  hemRatio: number;
+  hemLanding: WomenKurtiHemLanding | WomenTopHemLanding;
+  waistEstimated: boolean;
+  hipEstimated: boolean;
+  shoulderEstimated: boolean;
+  hipNonBlocking: boolean;
+  targetBustEaseRangeCm: [number, number];
+  targetWaistEaseRangeCm: [number, number];
+  targetHipEaseRangeCm: [number, number];
+  bustTone: FitStatusTone;
+  waistTone: FitStatusTone;
+  hipTone: FitStatusTone;
 }
 
 export interface FitVerdict {
@@ -153,6 +246,10 @@ export interface FitVerdict {
   rendered_hem_landing: string;
   meters: [FitMeterReading, FitMeterReading, FitMeterReading];
   callouts: AnatomicalCallout[];
+  /** Optional Women's 3-zone physics detail & stylist copy */
+  women_detail?: WomenZoneMathDetail;
+  women_stylist_note?: string;
+  women_hero_heading?: string;
 }
 
 export interface GarmentFitAnalysis {
@@ -160,6 +257,10 @@ export interface GarmentFitAnalysis {
   recommended_verdict: FitVerdict;
   ranked_verdicts: FitVerdict[];
   verdicts_by_size: Record<SizeLabel, FitVerdict>;
+  /** Populated in Women's mode when best Bust size and best Hip size disagree by >= 1 size on a Straight Kurti or Fitted Top */
+  splitSizeAdvice?: string | null;
+  bestBustSize?: SizeLabel;
+  bestHipSize?: SizeLabel;
 }
 
 export interface ClothDesignLook {
@@ -203,10 +304,14 @@ export interface DrapeHistoryItem {
   id: string;
   title: string;
   timestamp: string;
+  fitMode?: FitMode;
   garmentType: GarmentCategory;
+  womenGarmentType?: WomenGarmentType;
   fitStyle: FitPreference;
+  womenFitStyle?: WomenFitStyle;
   fabric: FabricOverride;
   chartData: SizeSpec[];
   recommendedSize: SizeLabel;
 }
+
 

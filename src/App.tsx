@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Analytics } from '@vercel/analytics/react';
 import {
-  ClothDesignLook,
   DrapeHistoryItem,
   DrapeScreen,
-  FABRIC_SWATCH_PRESETS,
   FabricOverride,
+  FitMode,
   FitPassport,
   FitPreference,
   GarmentCategory,
@@ -13,20 +12,36 @@ import {
   MeasurementUnit,
   SizeLabel,
   SizeSpec,
+  WomenBodyProfile,
+  WomenFitStyle,
+  WomenGarmentType,
 } from './types/fit';
-import { DEFAULT_FIT_PASSPORT, SAMPLE_PRESETS } from './data/catalog';
+import {
+  DEFAULT_FIT_PASSPORT,
+  DEFAULT_WOMEN_BODY_PROFILE,
+  SAMPLE_PRESETS,
+  SamplePresetKey,
+} from './data/catalog';
 import {
   analyzeGarmentFit,
   resolveFabricProfile,
 } from './engine/fitPhysics';
 import {
+  analyzeWomenGarmentFit,
+  mapWomenFitStyleToPreference,
+  womenProfileToFitPassport,
+} from './utils/womenFitPhysics';
+import {
   buildGarmentFromHistoryItem,
   CALIBRATED_STORAGE_KEY,
   deleteHistoryItemFromList,
+  FIT_MODE_STORAGE_KEY,
   HISTORY_STORAGE_KEY,
   renameHistoryItemInList,
   resolveInitialScreen,
   upsertHistoryItem,
+  WOMEN_CALIBRATED_STORAGE_KEY,
+  WOMEN_PASSPORT_STORAGE_KEY,
 } from './engine/historyStorage';
 import { TailorBottomNav, TailorHeader } from './components/TailorShellNav';
 import { SplashScreen } from './components/SplashScreen';
@@ -40,8 +55,19 @@ const PASSPORT_STORAGE_KEY = 'drape_fit_passport_v1';
 const UNIT_STORAGE_KEY = 'drape_measurement_unit_v1';
 
 export default function App() {
-  // 1. Check first-time calibration status in localStorage
-  const [isCalibrated, setIsCalibrated] = useState<boolean>(() => {
+  // 0. Profile Mode state: 'mens' | 'womens' (persisted in localStorage 'drape_fit_mode', default 'mens')
+  const [fitMode, setFitMode] = useState<FitMode>(() => {
+    try {
+      const saved = window.localStorage.getItem(FIT_MODE_STORAGE_KEY);
+      if (saved === 'womens' || saved === 'mens') return saved;
+    } catch {
+      // default mens
+    }
+    return 'mens';
+  });
+
+  // 1. Calibration status for Men's and Women's profiles (tracked separately so switching never erases the other)
+  const [isMensCalibrated, setIsMensCalibrated] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(CALIBRATED_STORAGE_KEY) === 'true';
     } catch {
@@ -49,10 +75,27 @@ export default function App() {
     }
   });
 
+  const [isWomensCalibrated, setIsWomensCalibrated] = useState<boolean>(() => {
+    try {
+      return (
+        window.localStorage.getItem(WOMEN_CALIBRATED_STORAGE_KEY) === 'true'
+      );
+    } catch {
+      return false;
+    }
+  });
+
+  const isCurrentModeCalibrated =
+    fitMode === 'womens' ? isWomensCalibrated : isMensCalibrated;
+
   // 2. Screen state: 'splash' | 'passport' | 'scan' | 'verdict' | 'history' | 'inspect2d' | 'inspect3d'
   const [screen, setScreen] = useState<DrapeScreen>(() => {
     try {
-      const calibratedVal = window.localStorage.getItem(CALIBRATED_STORAGE_KEY);
+      const modeVal = window.localStorage.getItem(FIT_MODE_STORAGE_KEY);
+      const calibratedVal =
+        modeVal === 'womens'
+          ? window.localStorage.getItem(WOMEN_CALIBRATED_STORAGE_KEY)
+          : window.localStorage.getItem(CALIBRATED_STORAGE_KEY);
       return resolveInitialScreen(calibratedVal, window.location.search);
     } catch {
       return 'splash';
@@ -63,9 +106,8 @@ export default function App() {
     null
   );
   const [, setSessionSkipped] = useState<boolean>(false);
-  const [desktopMatMode, setDesktopMatMode] = useState<'2d' | '3d'>('2d');
 
-  // 3. Fit Passport state
+  // 3A. Men's Fit Passport state
   const [passport, setPassport] = useState<FitPassport>(() => {
     try {
       const raw = window.localStorage.getItem(PASSPORT_STORAGE_KEY);
@@ -80,6 +122,30 @@ export default function App() {
     }
     return DEFAULT_FIT_PASSPORT;
   });
+
+  // 3B. Women's Fit Passport state (separate saved passport in localStorage)
+  const [womenProfile, setWomenProfile] = useState<WomenBodyProfile>(() => {
+    try {
+      const raw = window.localStorage.getItem(WOMEN_PASSPORT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as WomenBodyProfile;
+        if (parsed && typeof parsed.bustCm === 'number') {
+          return parsed;
+        }
+      }
+    } catch {
+      // fallback to default seed
+    }
+    return DEFAULT_WOMEN_BODY_PROFILE;
+  });
+
+  // Compatible FitPassport adapter for active mode (used by TailorHeader and 2D/3D Cutting-Mat stage)
+  const activePassportForChrome = useMemo<FitPassport>(() => {
+    if (fitMode === 'womens') {
+      return womenProfileToFitPassport(womenProfile);
+    }
+    return passport;
+  }, [fitMode, womenProfile, passport]);
 
   // 4. Measurement Unit (cm | in)
   const [unit, setUnit] = useState<MeasurementUnit>(() => {
@@ -107,40 +173,86 @@ export default function App() {
   });
 
   // 6. Active Garment & Scan Hub state
-  const [activeGarment, setActiveGarment] = useState<GarmentSKU>(
-    SAMPLE_PRESETS.oversized_tee
+  const [activeGarment, setActiveGarment] = useState<GarmentSKU>(() =>
+    fitMode === 'womens'
+      ? SAMPLE_PRESETS.straight_kurti
+      : SAMPLE_PRESETS.oversized_tee
   );
   const [hasLoadedChart, setHasLoadedChart] = useState<boolean>(false);
   const [hasActiveVerdict, setHasActiveVerdict] = useState<boolean>(false);
+
   const [targetPreference, setTargetPreference] = useState<FitPreference>(
     SAMPLE_PRESETS.oversized_tee.default_intended_fit
   );
+  const [womenGarmentType, setWomenGarmentType] =
+    useState<WomenGarmentType>('straight_kurti');
+  const [womenFitStyle, setWomenFitStyle] = useState<WomenFitStyle>(
+    womenProfile.defaultFitStyle ?? 'regular'
+  );
   const [fabricOverride, setFabricOverride] =
     useState<FabricOverride>('standard');
-  const [clothLook, setClothLook] = useState<ClothDesignLook>(
-    FABRIC_SWATCH_PRESETS[0]
-  );
+
+  const handleChangeFitMode = (nextMode: FitMode) => {
+    setFitMode(nextMode);
+    try {
+      window.localStorage.setItem(FIT_MODE_STORAGE_KEY, nextMode);
+    } catch {
+      // ignore
+    }
+
+    // If no chart is currently loaded, switch the standby preset to match the active mode
+    if (!hasLoadedChart) {
+      if (nextMode === 'womens') {
+        setActiveGarment(SAMPLE_PRESETS.straight_kurti);
+        setWomenGarmentType('straight_kurti');
+        setWomenFitStyle(womenProfile.defaultFitStyle ?? 'regular');
+      } else {
+        setActiveGarment(SAMPLE_PRESETS.oversized_tee);
+        setTargetPreference(passport.default_preference ?? 'oversized');
+      }
+    }
+  };
 
   const effectiveGarment = useMemo<GarmentSKU>(() => {
     return {
       ...activeGarment,
+      women_garment_type:
+        fitMode === 'womens' ? womenGarmentType : undefined,
       fabric_profile: resolveFabricProfile(
         activeGarment.category,
         fabricOverride
       ),
     };
-  }, [activeGarment, fabricOverride]);
+  }, [activeGarment, fitMode, womenGarmentType, fabricOverride]);
 
-  const analysis = useMemo(
-    () =>
-      analyzeGarmentFit(
+  const analysis = useMemo(() => {
+    if (fitMode === 'womens') {
+      return analyzeWomenGarmentFit(
         effectiveGarment,
-        passport,
-        targetPreference,
+        womenProfile,
+        womenGarmentType,
+        womenFitStyle,
+        fabricOverride,
         unit
-      ),
-    [effectiveGarment, passport, targetPreference, unit]
-  );
+      );
+    }
+    return analyzeGarmentFit(
+      effectiveGarment,
+      passport,
+      targetPreference,
+      unit
+    );
+  }, [
+    fitMode,
+    effectiveGarment,
+    womenProfile,
+    womenGarmentType,
+    womenFitStyle,
+    fabricOverride,
+    passport,
+    targetPreference,
+    unit,
+  ]);
 
   const [selectedSize, setSelectedSize] = useState<SizeLabel>(
     analysis.recommended_size
@@ -149,8 +261,11 @@ export default function App() {
   useEffect(() => {
     setSelectedSize(analysis.recommended_size);
   }, [
+    fitMode,
     effectiveGarment.id,
     effectiveGarment.category,
+    womenGarmentType,
+    womenFitStyle,
     targetPreference,
     analysis.recommended_size,
   ]);
@@ -181,6 +296,13 @@ export default function App() {
     }
   };
 
+  // Screen 0: Select mode on onboarding fork -> Navigate directly to Screen 1 (FIT Passport)
+  const handleSelectModeOnSplash = (chosenMode: FitMode) => {
+    handleChangeFitMode(chosenMode);
+    setPreviousScreen('splash');
+    setScreen('passport');
+  };
+
   // Screen 0: Skip & explore with sample body
   const handleSkipWithSample = () => {
     setSessionSkipped(true);
@@ -188,16 +310,41 @@ export default function App() {
     setScreen('scan');
   };
 
-  // Screen 1: Save & Stamp Passport
+  // Screen 1A: Save & Stamp Men's Passport
   const handleSaveAndStampPassport = (updated: FitPassport) => {
     setPassport(updated);
-    setIsCalibrated(true);
+    setIsMensCalibrated(true);
     setTargetPreference(updated.default_preference);
     try {
       window.localStorage.setItem(
         PASSPORT_STORAGE_KEY,
         JSON.stringify(updated)
       );
+      window.localStorage.setItem(CALIBRATED_STORAGE_KEY, 'true');
+    } catch {
+      // ignore
+    }
+
+    if (previousScreen === 'verdict' && hasActiveVerdict) {
+      setScreen('verdict');
+    } else {
+      setScreen('scan');
+    }
+  };
+
+  // Screen 1B: Save & Stamp Women's Passport
+  const handleSaveAndStampWomenPassport = (updated: WomenBodyProfile) => {
+    setWomenProfile(updated);
+    setIsWomensCalibrated(true);
+    if (updated.defaultFitStyle) {
+      setWomenFitStyle(updated.defaultFitStyle);
+    }
+    try {
+      window.localStorage.setItem(
+        WOMEN_PASSPORT_STORAGE_KEY,
+        JSON.stringify(updated)
+      );
+      window.localStorage.setItem(WOMEN_CALIBRATED_STORAGE_KEY, 'true');
       window.localStorage.setItem(CALIBRATED_STORAGE_KEY, 'true');
     } catch {
       // ignore
@@ -220,12 +367,27 @@ export default function App() {
     }));
   };
 
-  const handleApplySamplePreset = (
-    presetKey: 'oversized_tee' | 'slim_oxford'
-  ) => {
+  const handleChangeWomenGarmentType = (nextWType: WomenGarmentType) => {
+    setWomenGarmentType(nextWType);
+    const mappedCategory: GarmentCategory =
+      nextWType === 'top' ? 'tshirt' : 'shirt';
+    setActiveGarment((prev) => ({
+      ...prev,
+      category: mappedCategory,
+      women_garment_type: nextWType,
+      sleeve_style: mappedCategory === 'shirt' ? 'full-sleeve' : 'half-sleeve',
+    }));
+  };
+
+  const handleApplySamplePreset = (presetKey: SamplePresetKey) => {
     const preset = SAMPLE_PRESETS[presetKey];
     setActiveGarment(preset);
-    setTargetPreference(preset.default_intended_fit);
+    if (preset.women_garment_type) {
+      setWomenGarmentType(preset.women_garment_type);
+      setWomenFitStyle(preset.women_default_fit ?? 'regular');
+    } else {
+      setTargetPreference(preset.default_intended_fit);
+    }
     setFabricOverride('standard');
     setHasLoadedChart(true);
   };
@@ -235,19 +397,35 @@ export default function App() {
     title?: string,
     category?: GarmentCategory,
     intendedFit?: FitPreference,
-    explicitSize?: SizeLabel
+    explicitSize?: SizeLabel,
+    womenType?: WomenGarmentType,
+    womenStyle?: WomenFitStyle
   ) => {
     setActiveGarment((prev) => {
-      const nextCat = category ?? prev.category;
+      const nextCat =
+        category ??
+        (fitMode === 'womens'
+          ? (womenType ?? womenGarmentType) === 'top'
+            ? 'tshirt'
+            : 'shirt'
+          : prev.category);
       return {
         ...prev,
         id: `chart-${Date.now()}`,
         title: title || prev.title,
         category: nextCat,
+        women_garment_type:
+          fitMode === 'womens' ? womenType ?? womenGarmentType : undefined,
         sleeve_style: nextCat === 'shirt' ? 'full-sleeve' : 'half-sleeve',
         sizes,
       };
     });
+    if (womenType) {
+      setWomenGarmentType(womenType);
+    }
+    if (womenStyle) {
+      setWomenFitStyle(womenStyle);
+    }
     if (intendedFit) {
       setTargetPreference(intendedFit);
     }
@@ -265,25 +443,45 @@ export default function App() {
   // Screen 2 -> Screen 3: Get my Size (auto-saves to localStorage 'drape_history')
   const handleGetMySize = () => {
     if (!hasLoadedChart) return;
+    const styleSuffix =
+      fitMode === 'womens'
+        ? `${womenGarmentType}-${womenFitStyle}`
+        : `${targetPreference}`;
     const itemId =
       activeGarment.id.startsWith('sample-') ||
       activeGarment.id.startsWith('saved-')
-        ? `${activeGarment.id}-${targetPreference}-${fabricOverride}`
+        ? `${activeGarment.id}-${fitMode}-${styleSuffix}-${fabricOverride}`
         : activeGarment.id;
 
-    const freshAnalysis = analyzeGarmentFit(
-      effectiveGarment,
-      passport,
-      targetPreference,
-      unit
-    );
+    const freshAnalysis =
+      fitMode === 'womens'
+        ? analyzeWomenGarmentFit(
+            effectiveGarment,
+            womenProfile,
+            womenGarmentType,
+            womenFitStyle,
+            fabricOverride,
+            unit
+          )
+        : analyzeGarmentFit(
+            effectiveGarment,
+            passport,
+            targetPreference,
+            unit
+          );
 
     const newEntry: DrapeHistoryItem = {
       id: itemId,
       title: activeGarment.title,
       timestamp: new Date().toISOString(),
+      fitMode,
       garmentType: activeGarment.category,
-      fitStyle: targetPreference,
+      womenGarmentType: fitMode === 'womens' ? womenGarmentType : undefined,
+      fitStyle:
+        fitMode === 'womens'
+          ? mapWomenFitStyleToPreference(womenFitStyle)
+          : targetPreference,
+      womenFitStyle: fitMode === 'womens' ? womenFitStyle : undefined,
       fabric: fabricOverride,
       chartData: activeGarment.sizes,
       recommendedSize: freshAnalysis.recommended_size,
@@ -306,11 +504,28 @@ export default function App() {
     }
   };
 
-  // Screen 4: Closet / History item actions
+  // Screen 4: Closet / History item actions (restores matching fitMode automatically when tapped!)
   const handleSelectHistoryItem = (item: DrapeHistoryItem) => {
+    const itemMode: FitMode = item.fitMode ?? 'mens';
+    if (itemMode !== fitMode) {
+      setFitMode(itemMode);
+      try {
+        window.localStorage.setItem(FIT_MODE_STORAGE_KEY, itemMode);
+      } catch {
+        // ignore
+      }
+    }
+
     const restoredGarment = buildGarmentFromHistoryItem(item);
     setActiveGarment(restoredGarment);
-    setTargetPreference(item.fitStyle);
+
+    if (itemMode === 'womens') {
+      setWomenGarmentType(item.womenGarmentType ?? 'straight_kurti');
+      setWomenFitStyle(item.womenFitStyle ?? 'regular');
+    } else {
+      setTargetPreference(item.fitStyle);
+    }
+
     setFabricOverride(item.fabric);
     setHasLoadedChart(true);
     setHasActiveVerdict(true);
@@ -347,45 +562,56 @@ export default function App() {
         <TailorHeader
           unit={unit}
           onToggleUnit={handleToggleUnit}
-          passport={passport}
-          isCalibrated={isCalibrated}
+          passport={activePassportForChrome}
+          isCalibrated={isCurrentModeCalibrated}
           onNavigate={handleNavigate}
         />
       )}
 
       <main className="flex-1">
-        {/* SCREEN 0 — SPLASH */}
+        {/* SCREEN 0 — SPLASH (+ ONBOARDING MODE FORK) */}
         {screen === 'splash' && (
           <SplashScreen
-            onGetStarted={() => handleNavigate('passport')}
+            onSelectModeAndContinue={handleSelectModeOnSplash}
             onSkipWithSample={handleSkipWithSample}
           />
         )}
 
-        {/* SCREEN 1 — PHYSICAL FIT PASSPORT */}
+        {/* SCREEN 1 — PHYSICAL FIT PASSPORT (MEN'S & WOMEN'S) */}
         {screen === 'passport' && (
           <PassportScreen
+            fitMode={fitMode}
+            onChangeFitMode={handleChangeFitMode}
             passport={passport}
+            isMensCalibrated={isMensCalibrated}
+            womenProfile={womenProfile}
+            isWomensCalibrated={isWomensCalibrated}
             isReturningUser={
-              isCalibrated ||
+              isCurrentModeCalibrated ||
               previousScreen === 'scan' ||
               previousScreen === 'verdict' ||
               previousScreen === 'history'
             }
             unit={unit}
             onSaveAndStampPassport={handleSaveAndStampPassport}
+            onSaveAndStampWomenPassport={handleSaveAndStampWomenPassport}
           />
         )}
 
         {/* SCREEN 2 — SCAN HUB */}
         {screen === 'scan' && (
           <ScanHubScreen
+            fitMode={fitMode}
             garment={effectiveGarment}
             hasLoadedChart={hasLoadedChart}
             garmentType={effectiveGarment.category}
             onChangeGarmentType={handleChangeGarmentType}
+            womenGarmentType={womenGarmentType}
+            onChangeWomenGarmentType={handleChangeWomenGarmentType}
             targetPreference={targetPreference}
             onChangeTargetPreference={setTargetPreference}
+            womenFitStyle={womenFitStyle}
+            onChangeWomenFitStyle={setWomenFitStyle}
             fabricOverride={fabricOverride}
             onChangeFabricOverride={setFabricOverride}
             onLoadSizeChart={handleLoadSizeChart}
@@ -406,11 +632,16 @@ export default function App() {
               {/* Left 45% (5 of 12 cols on desktop): Screen 3 Tailor's Notebook */}
               <div className="min-[900px]:col-span-5">
                 <TailorNotebookVerdict
+                  fitMode={fitMode}
                   passport={passport}
-                  isCalibrated={isCalibrated}
+                  womenProfile={womenProfile}
+                  isCalibrated={isCurrentModeCalibrated}
                   garment={effectiveGarment}
+                  womenGarmentType={womenGarmentType}
                   targetPreference={targetPreference}
                   onChangeTargetPreference={setTargetPreference}
+                  womenFitStyle={womenFitStyle}
+                  onChangeWomenFitStyle={setWomenFitStyle}
                   selectedSize={selectedSize}
                   onSelectSize={setSelectedSize}
                   analysis={analysis}
@@ -422,33 +653,25 @@ export default function App() {
                   }}
                   onRenameGarmentTitle={handleRenameCurrentGarment}
                   onOpenPassportCalibration={() => handleNavigate('passport')}
-                  onSeeIn2D={() => {
-                    setDesktopMatMode('2d');
-                    handleNavigate('inspect2d');
-                  }}
-                  onSeeIn3D={() => {
-                    setDesktopMatMode('3d');
-                    handleNavigate('inspect3d');
-                  }}
+                  onSeeIn2D={() => handleNavigate('inspect2d')}
                 />
               </div>
 
-              {/* Right 55% (7 of 12 cols on desktop): Sticky Blue Cutting-Mat Stage (5 & 6) */}
+              {/* Right 55% (7 of 12 cols on desktop): Sticky Blue Cutting-Mat Stage (FRONT | SIDE | BACK) */}
               <div
                 className="hidden min-[900px]:block min-[900px]:col-span-7 min-[900px]:sticky min-[900px]:top-6"
                 data-testid="desktop-sticky-cutting-mat"
               >
                 <BlueCuttingMatStage
-                  mode={desktopMatMode}
-                  onChangeMode={setDesktopMatMode}
-                  passport={passport}
+                  fitMode={fitMode}
+                  passport={activePassportForChrome}
+                  womenProfile={womenProfile}
+                  womenGarmentType={womenGarmentType}
                   garment={effectiveGarment}
                   selectedSize={selectedSize}
                   onSelectSize={setSelectedSize}
                   analysis={analysis}
                   unit={unit}
-                  clothLook={clothLook}
-                  onChangeClothLook={setClothLook}
                   isStandaloneScreen={false}
                 />
               </div>
@@ -456,28 +679,22 @@ export default function App() {
           </div>
         )}
 
-        {/* SCREENS 5 & 6 — STANDALONE BLUE CUTTING-MAT INSPECTION (2D BLUEPRINT & 3D MODEL) */}
+        {/* SCREEN 5 — STANDALONE BLUE CUTTING-MAT INSPECTION (FRONT | SIDE | BACK 2D BLUEPRINT) */}
         {(screen === 'inspect2d' || screen === 'inspect3d') && (
           <div
             className="max-w-lg mx-auto px-3 py-4"
-            data-testid={
-              screen === 'inspect2d' ? 'inspect-2d-screen' : 'inspect-3d-screen'
-            }
+            data-testid="inspect-2d-screen"
           >
             <BlueCuttingMatStage
-              mode={screen === 'inspect2d' ? '2d' : '3d'}
-              onChangeMode={(nextMode) => {
-                setDesktopMatMode(nextMode);
-                handleNavigate(nextMode === '2d' ? 'inspect2d' : 'inspect3d');
-              }}
-              passport={passport}
+              fitMode={fitMode}
+              passport={activePassportForChrome}
+              womenProfile={womenProfile}
+              womenGarmentType={womenGarmentType}
               garment={effectiveGarment}
               selectedSize={selectedSize}
               onSelectSize={setSelectedSize}
               analysis={analysis}
               unit={unit}
-              clothLook={clothLook}
-              onChangeClothLook={setClothLook}
               isStandaloneScreen={true}
               onBackToVerdict={() => handleNavigate('verdict')}
             />
@@ -489,6 +706,7 @@ export default function App() {
           <ClosetHistoryScreen
             history={history}
             passport={passport}
+            womenProfile={womenProfile}
             unit={unit}
             onSelectHistoryItem={handleSelectHistoryItem}
             onRenameHistoryItem={handleRenameHistoryItem}
@@ -505,7 +723,9 @@ export default function App() {
         <TailorBottomNav
           currentScreen={screen}
           hasActiveVerdict={hasActiveVerdict}
-          isTier2Calibrated={isCalibrated && passport.tier >= 2}
+          isTier2Calibrated={
+            isCurrentModeCalibrated && activePassportForChrome.tier >= 2
+          }
           historyCount={history.length}
           onNavigate={handleNavigate}
         />

@@ -1,11 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
+  FitMode,
   FitPassport,
   FitPreference,
   GarmentCategory,
   GarmentGuideField,
   MeasurementUnit,
   TorsoBuild,
+  WomenBodyProfile,
+  WomenBodyProportion,
+  WomenFitStyle,
+  WomenGarmentType,
+  WomenIndianSizeLabel,
 } from '../types/fit';
 import {
   calibrateBodyFromFavoriteGarment,
@@ -14,14 +20,28 @@ import {
   deriveBodyMeasurementsFromTier1,
   formatMeasure,
 } from '../engine/fitPhysics';
+import {
+  calibrateWomenBodyFromFavoriteGarment,
+  deriveWomenBodyFromTier1,
+  estimateWomenShoulderCm,
+  WOMEN_INDIAN_SIZE_BASELINES,
+  WOMEN_PROPORTION_MODIFIERS,
+} from '../utils/womenFitPhysics';
 import { MeasurementGuideDiagram } from './MeasurementGuideDiagram';
+import { KurtiTunicIcon } from './KurtiTunicIcon';
 import { BookOpen, HelpCircle } from 'lucide-react';
 
 interface PassportScreenProps {
+  fitMode: FitMode;
+  onChangeFitMode: (mode: FitMode) => void;
   passport: FitPassport;
+  isMensCalibrated: boolean;
+  womenProfile: WomenBodyProfile;
+  isWomensCalibrated: boolean;
   isReturningUser: boolean;
   unit: MeasurementUnit;
   onSaveAndStampPassport: (updated: FitPassport) => void;
+  onSaveAndStampWomenPassport: (updated: WomenBodyProfile) => void;
 }
 
 const TORSO_BUILDS: { id: TorsoBuild; label: string; desc: string }[] = [
@@ -31,21 +51,44 @@ const TORSO_BUILDS: { id: TorsoBuild; label: string; desc: string }[] = [
   { id: 'Fuller', label: 'Fuller', desc: 'Relaxed waist' },
 ];
 
+const WOMEN_INDIAN_SIZES: WomenIndianSizeLabel[] = [
+  'XS',
+  'S',
+  'M',
+  'L',
+  'XL',
+  'XXL',
+  '3XL',
+];
+
+const WOMEN_PROPORTION_LIST: WomenBodyProportion[] = [
+  'balanced',
+  'pear',
+  'busty',
+  'straight',
+];
+
 export const PassportScreen: React.FC<PassportScreenProps> = ({
+  fitMode,
+  onChangeFitMode,
   passport,
+  isMensCalibrated,
+  womenProfile,
+  isWomensCalibrated,
   isReturningUser,
   unit,
   onSaveAndStampPassport,
+  onSaveAndStampWomenPassport,
 }) => {
   // Starts as a CLOSED physical passport booklet cover; clicking opens the internal biometric page
   const [isPassportOpen, setIsPassportOpen] = useState<boolean>(false);
 
-  // Tab 1 (Default / Highlighted): 'best_shirt' (Tier 2) | Tab 2: 'quick' (Tier 1)
+  // ============================================================================
+  // MEN'S FIT PASSPORT STATE (100% preserved)
+  // ============================================================================
   const [activeTab, setActiveTab] = useState<'best_shirt' | 'quick'>(
     'best_shirt'
   );
-
-  // Shared baseline height & weight
   const [heightCm, setHeightCm] = useState<number>(passport.height_cm);
   const [weightKg, setWeightKg] = useState<number>(passport.weight_kg);
   const [torsoBuild, setTorsoBuild] = useState<TorsoBuild>(
@@ -55,21 +98,20 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
     passport.default_preference
   );
 
-  // Tab 1: 1 Best-Fit Shirt ★ (Tier 2 favorite-garment calibration fields)
+  // Men's Tab 1: 1 Best-Fit Shirt ★
   const [favGarmentType, setFavGarmentType] =
     useState<GarmentCategory>('tshirt');
   const [favFitStyle, setFavFitStyle] = useState<FitPreference>(
     passport.default_preference || 'oversized'
   );
   const [favChestMode, setFavChestMode] = useState<'half' | 'full'>('half');
-  const [favFullChestCm, setFavFullChestCm] = useState<number>(116); // 58cm flat half * 2
+  const [favFullChestCm, setFavFullChestCm] = useState<number>(116);
   const [favShoulderCm, setFavShoulderCm] = useState<number>(51);
   const [favLengthCm, setFavLengthCm] = useState<number>(73);
   const [activeGarmentField, setActiveGarmentField] =
     useState<GarmentGuideField | null>('chest');
   const [showSvgGuide, setShowSvgGuide] = useState<boolean>(false);
 
-  // Live computed bio-data based on active tab
   const liveBioData = useMemo(() => {
     if (activeTab === 'best_shirt') {
       const calibrated = calibrateBodyFromFavoriteGarment(
@@ -128,7 +170,138 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
     setFavFullChestCm(Math.round(fullCm * 10) / 10);
   };
 
+  // ============================================================================
+  // WOMEN'S FIT PASSPORT STATE
+  // ============================================================================
+  const [womenActiveTab, setWomenActiveTab] = useState<'tier2' | 'quick'>(
+    'tier2'
+  );
+  const [womenTier2SubMode, setWomenTier2SubMode] = useState<
+    'body_tape' | 'favorite_garment'
+  >(womenProfile.tier2Method ?? 'body_tape');
+
+  const [wHeightCm, setWHeightCm] = useState<number>(womenProfile.heightCm);
+  const [wIndianSize, setWIndianSize] = useState<WomenIndianSizeLabel>(
+    womenProfile.indianSizeLabel ?? 'M'
+  );
+  const [wProportion, setWProportion] = useState<WomenBodyProportion>(
+    womenProfile.bodyProportion ?? 'balanced'
+  );
+  const [wDefaultFitStyle, setWDefaultFitStyle] = useState<WomenFitStyle>(
+    womenProfile.defaultFitStyle ?? 'regular'
+  );
+
+  // Women's Tier 2 Sub-Mode A: Body Tape (Bust/Waist/Hip)
+  const [wTapeBustCm, setWTapeBustCm] = useState<number>(womenProfile.bustCm);
+  const [wTapeWaistCm, setWTapeWaistCm] = useState<number>(
+    womenProfile.waistCm
+  );
+  const [wTapeHipCm, setWTapeHipCm] = useState<number>(womenProfile.hipCm);
+
+  // Women's Tier 2 Sub-Mode B: Measure 1 Favorite Kurti/Top
+  const [wFavGarmentType, setWFavGarmentType] =
+    useState<WomenGarmentType>('straight_kurti');
+  const [wFavFitStyle, setWFavFitStyle] = useState<WomenFitStyle>(
+    womenProfile.defaultFitStyle ?? 'regular'
+  );
+  const [wFavMeasureMode, setWFavMeasureMode] = useState<'half' | 'full'>(
+    'half'
+  );
+  const [wFavFullBustCm, setWFavFullBustCm] = useState<number>(99.0);
+  const [wFavFullWaistCm, setWFavFullWaistCm] = useState<number>(89.0);
+  const [wFavFullHipCm, setWFavFullHipCm] = useState<number>(106.5);
+
+  const liveWomenBioData = useMemo(() => {
+    if (womenActiveTab === 'tier2') {
+      if (womenTier2SubMode === 'body_tape') {
+        const shoulderCm = estimateWomenShoulderCm(wHeightCm, wTapeBustCm);
+        return {
+          tier: 'tier2' as const,
+          bustCm: wTapeBustCm,
+          waistCm: wTapeWaistCm,
+          hipCm: wTapeHipCm,
+          shoulderCm,
+          calibratedFromLabel: 'Direct Body Tape',
+        };
+      } else {
+        const calibrated = calibrateWomenBodyFromFavoriteGarment({
+          garmentBustCm:
+            wFavMeasureMode === 'half' ? wFavFullBustCm / 2 : wFavFullBustCm,
+          garmentWaistCm:
+            wFavMeasureMode === 'half' ? wFavFullWaistCm / 2 : wFavFullWaistCm,
+          garmentHipCm:
+            wFavMeasureMode === 'half' ? wFavFullHipCm / 2 : wFavFullHipCm,
+          measureMode: wFavMeasureMode,
+          howItFits: wFavFitStyle,
+          garmentType: wFavGarmentType,
+          heightCm: wHeightCm,
+        });
+        return {
+          tier: 'tier2' as const,
+          bustCm: calibrated.bustCm,
+          waistCm: calibrated.waistCm,
+          hipCm: calibrated.hipCm,
+          shoulderCm: calibrated.shoulderCm,
+          calibratedFromLabel:
+            wFavGarmentType === 'top' ? 'Favorite Top' : 'Favorite Kurti',
+        };
+      }
+    } else {
+      const derived = deriveWomenBodyFromTier1(
+        wHeightCm,
+        wIndianSize,
+        wProportion
+      );
+      return {
+        tier: 'tier1' as const,
+        bustCm: derived.bustCm,
+        waistCm: derived.waistCm,
+        hipCm: derived.hipCm,
+        shoulderCm: derived.shoulderCm,
+        calibratedFromLabel: `${WOMEN_INDIAN_SIZE_BASELINES[wIndianSize].label} · ${WOMEN_PROPORTION_MODIFIERS[wProportion].label}`,
+      };
+    }
+  }, [
+    womenActiveTab,
+    womenTier2SubMode,
+    wHeightCm,
+    wTapeBustCm,
+    wTapeWaistCm,
+    wTapeHipCm,
+    wFavMeasureMode,
+    wFavFullBustCm,
+    wFavFullWaistCm,
+    wFavFullHipCm,
+    wFavFitStyle,
+    wFavGarmentType,
+    wIndianSize,
+    wProportion,
+  ]);
+
   const handleSave = () => {
+    if (fitMode === 'womens') {
+      const nextFit =
+        womenActiveTab === 'tier2' && womenTier2SubMode === 'favorite_garment'
+          ? wFavFitStyle
+          : wDefaultFitStyle;
+      const updatedWomen: WomenBodyProfile = {
+        heightCm: wHeightCm,
+        bustCm: Math.min(140, Math.max(70, liveWomenBioData.bustCm)),
+        waistCm: Math.min(130, Math.max(54, liveWomenBioData.waistCm)),
+        hipCm: Math.min(150, Math.max(76, liveWomenBioData.hipCm)),
+        shoulderCm: liveWomenBioData.shoulderCm,
+        tier: liveWomenBioData.tier,
+        indianSizeLabel: wIndianSize,
+        bodyProportion: wProportion,
+        defaultFitStyle: nextFit,
+        tier2Method: womenTier2SubMode,
+        calibratedFromLabel: liveWomenBioData.calibratedFromLabel,
+        updatedAt: new Date().toISOString(),
+      };
+      onSaveAndStampWomenPassport(updatedWomen);
+      return;
+    }
+
     const nextPreference =
       activeTab === 'best_shirt' ? favFitStyle : defaultPreference;
     const updated: FitPassport = {
@@ -152,19 +325,120 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
     onSaveAndStampPassport(updated);
   };
 
-  const isTier2Active = liveBioData.tier === 2;
+  // Sync the passport corner stamp strictly with the saved calibration state
+  // (SAMPLE / TIER 1 · ESTIMATED / TIER 2 · VERIFIED ✓) so it always matches the top header badge!
+  const savedStampState = useMemo(() => {
+    if (fitMode === 'womens') {
+      if (!isWomensCalibrated || womenProfile.tier === 'sample') {
+        return {
+          label: 'SAMPLE',
+          coverLabel: 'SAMPLE',
+          className: 'border-[#B45309] bg-[#FEF3C7] text-[#B45309]',
+        };
+      }
+      if (womenProfile.tier === 'tier2') {
+        return {
+          label: 'TIER 2 · VERIFIED ✓',
+          coverLabel: 'TIER 2 ✓',
+          className: 'border-[#166534] bg-[#ECFDF3] text-[#166534]',
+        };
+      }
+      return {
+        label: 'TIER 1 · ESTIMATED',
+        coverLabel: 'TIER 1',
+        className: 'border-[#B45309] bg-[#FEF3C7] text-[#B45309]',
+      };
+    }
+
+    if (!isMensCalibrated) {
+      return {
+        label: 'SAMPLE',
+        coverLabel: 'SAMPLE',
+        className: 'border-[#B45309] bg-[#FEF3C7] text-[#B45309]',
+      };
+    }
+    if (passport.tier >= 2) {
+      return {
+        label: 'TIER 2 · VERIFIED ✓',
+        coverLabel: 'TIER 2 ✓',
+        className: 'border-[#166534] bg-[#ECFDF3] text-[#166534]',
+      };
+    }
+    return {
+      label: 'TIER 1 · ESTIMATED',
+      coverLabel: 'TIER 1',
+      className: 'border-[#B45309] bg-[#FEF3C7] text-[#B45309]',
+    };
+  }, [
+    fitMode,
+    isWomensCalibrated,
+    womenProfile.tier,
+    isMensCalibrated,
+    passport.tier,
+  ]);
 
   // Dynamic Machine-Readable Zone (MRZ) lines at the bottom of the open passport page
-  const mrzLine1 = `P<INDDRAPE<<FIT<PASSPORT<<${(activeTab === 'best_shirt'
-    ? 'VERIFIED'
-    : 'ESTIMATE'
-  ).padEnd(18, '<')}`;
-  const mrzLine2 = `DRP2026IN${liveBioData.tier}<<HT${String(
-    Math.round(heightCm)
-  ).padStart(3, '0')}CH${String(Math.round(liveBioData.chest_cm)).padStart(
-    3,
-    '0'
-  )}SH${String(Math.round(liveBioData.shoulder_cm)).padStart(2, '0')}<<<<<<08`;
+  const mrzLine1 =
+    fitMode === 'womens'
+      ? `P<INDDRAPE<<WOMENS<FIT<ID<<${(womenActiveTab === 'tier2'
+          ? 'VERIFIED'
+          : 'ESTIMATE'
+        ).padEnd(16, '<')}`
+      : `P<INDDRAPE<<FIT<PASSPORT<<${(activeTab === 'best_shirt'
+          ? 'VERIFIED'
+          : 'ESTIMATE'
+        ).padEnd(18, '<')}`;
+
+  const mrzLine2 =
+    fitMode === 'womens'
+      ? `DRP2026W${liveWomenBioData.tier === 'tier2' ? '2' : '1'}<<HT${String(
+          Math.round(wHeightCm)
+        ).padStart(3, '0')}BS${String(
+          Math.round(liveWomenBioData.bustCm)
+        ).padStart(3, '0')}HP${String(
+          Math.round(liveWomenBioData.hipCm)
+        ).padStart(3, '0')}<<<<08`
+      : `DRP2026IN${liveBioData.tier}<<HT${String(
+          Math.round(heightCm)
+        ).padStart(3, '0')}CH${String(
+          Math.round(liveBioData.chest_cm)
+        ).padStart(3, '0')}SH${String(
+          Math.round(liveBioData.shoulder_cm)
+        ).padStart(2, '0')}<<<<<<08`;
+
+  const renderModeSwitchPill = (testIdPrefix: string) => (
+    <div
+      className="inline-flex items-center border-[1.5px] border-[#141413] rounded-full bg-white p-0.5 shrink-0"
+      role="group"
+      aria-label="Fit Mode Switch"
+      data-testid={`${testIdPrefix}-fit-mode-switch`}
+    >
+      <button
+        type="button"
+        onClick={() => onChangeFitMode('mens')}
+        data-testid={`${testIdPrefix}-mode-mens-btn`}
+        className={`px-2.5 py-0.5 text-[10px] font-mono-tabular font-bold rounded-full transition-colors whitespace-nowrap cursor-pointer ${
+          fitMode === 'mens'
+            ? 'bg-[#141413] text-[#FBF9F5]'
+            : 'text-[#141413]/70 hover:text-[#141413]'
+        }`}
+      >
+        Men&apos;s
+      </button>
+      <button
+        type="button"
+        onClick={() => onChangeFitMode('womens')}
+        data-testid={`${testIdPrefix}-mode-womens-btn`}
+        className={`px-2.5 py-0.5 text-[10px] font-mono-tabular font-bold rounded-full transition-colors whitespace-nowrap cursor-pointer ${
+          fitMode === 'womens'
+            ? 'bg-[#141413] text-[#FBF9F5]'
+            : 'text-[#141413]/70 hover:text-[#141413]'
+        }`}
+      >
+        Women&apos;s
+      </button>
+    </div>
+  );
 
   return (
     <div
@@ -173,36 +447,37 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
     >
       {/* Frame 1 Card Wrapper */}
       <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-3xl shadow-[5px_5px_0px_#141413] overflow-hidden">
-        {/* Top Bar with Full-Width Horizontal Ink Rule (matching Frame 1) */}
-        <div className="px-5 pt-4 pb-3 border-b-[1.5px] border-[#141413] flex items-center justify-between gap-2 bg-[#FBF9F5]">
-          <h1 className="font-serif-editorial text-xl sm:text-2xl font-bold tracking-tight text-[#141413]">
+        {/* Top Bar with Full-Width Horizontal Ink Rule + Compact [ Men's | Women's ] Pill Switch */}
+        <div className="px-4 sm:px-5 pt-3.5 pb-3 border-b-[1.5px] border-[#141413] flex flex-wrap items-center justify-between gap-2 bg-[#FBF9F5]">
+          <h1 className="font-serif-editorial text-lg sm:text-xl font-bold tracking-tight text-[#141413]">
             {isReturningUser ? 'Your FIT Passport' : 'Set your FIT Passport'}
           </h1>
 
-          {isPassportOpen ? (
-            <button
-              type="button"
-              onClick={() => setIsPassportOpen(false)}
-              data-testid="passport-close-cover-btn"
-              className="px-2.5 py-1 rounded-full border border-[#141413]/40 bg-white text-[10px] font-mono-tabular uppercase tracking-wider text-[#141413] font-bold hover:bg-[#F3EFE6] transition-colors cursor-pointer"
-            >
-              Close Cover
-            </button>
-          ) : (
-            <span className="text-[10px] font-mono-tabular uppercase tracking-wider text-[#166534] font-bold">
-              100% On-Device
-            </span>
-          )}
+          <div className="flex items-center gap-1.5">
+            {renderModeSwitchPill('passport-top')}
+
+            {isPassportOpen && (
+              <button
+                type="button"
+                onClick={() => setIsPassportOpen(false)}
+                data-testid="passport-close-cover-btn"
+                className="px-2 py-1 rounded-full border border-[#141413]/40 bg-white text-[10px] font-mono-tabular uppercase tracking-wider text-[#141413] font-bold hover:bg-[#F3EFE6] transition-colors cursor-pointer"
+              >
+                Cover
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* STAGE A: CLOSED PHYSICAL PASSPORT FRONT COVER (WITH T-SHIRT CREST ICON) */}
+        {/* STAGE A: CLOSED PHYSICAL PASSPORT FRONT COVER */}
         {!isPassportOpen ? (
           <div
             className="p-5 flex flex-col items-center space-y-5"
             data-testid="closed-passport-stage"
           >
             <p className="text-xs text-[#141413]/75 text-center max-w-xs leading-relaxed">
-              Tap your personal tailor passport cover below to open your
+              Tap your personal tailor passport cover below to open your{' '}
+              {fitMode === 'womens' ? "Women's (Bust/Waist/Hip)" : "Men's"}{' '}
               biometric page and calibrate your measurements.
             </p>
 
@@ -258,9 +533,11 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                 {/* Gold-Foil Inner Stitched Frame */}
                 <div className="relative z-10 ml-3 flex-1 border-[1.5px] border-[#F5C542]/65 rounded-xl px-4 py-5 flex flex-col items-center justify-between">
                   {/* Corner foil ornaments */}
-                  <div className="w-full flex items-center justify-between text-[9px] font-mono-tabular tracking-[0.25em] text-[#F5C542]/80 uppercase">
-                    <span>DRP-IN-2026</span>
-                    <span>TIER {liveBioData.tier}</span>
+                  <div className="w-full flex items-center justify-between text-[9px] font-mono-tabular tracking-[0.22em] text-[#F5C542]/80 uppercase">
+                    <span>
+                      {fitMode === 'womens' ? 'DRP-W-2026' : 'DRP-IN-2026'}
+                    </span>
+                    <span>{savedStampState.coverLabel}</span>
                   </div>
 
                   {/* Top Foil Header */}
@@ -271,18 +548,21 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                     <span className="block font-serif-editorial text-2xl sm:text-[26px] font-bold tracking-[0.12em] text-[#F5C542] drop-shadow-[0_1px_0_rgba(0,0,0,0.6)]">
                       PASSPORT
                     </span>
-                    <span className="block text-[9px] font-mono-tabular uppercase tracking-[0.22em] text-[#F5C542]/80">
-                      PERSONAL GARMENT FIT &amp; SILHOUETTE ID
+                    <span className="block text-[9px] font-mono-tabular uppercase tracking-[0.18em] text-[#F5C542]/80">
+                      {fitMode === 'womens'
+                        ? "WOMEN'S TOPS & KURTIS FIT ID"
+                        : 'PERSONAL GARMENT FIT & SILHOUETTE ID'}
                     </span>
                   </div>
 
-                  {/* Center Embossed Gold-Foil T-Shirt Emblem Medallion */}
+                  {/* Center Embossed Gold-Foil Emblem Medallion (Kurti/Top in Women's mode, T-Shirt in Men's mode) */}
                   <div className="my-2 relative flex items-center justify-center">
                     <div className="w-36 h-36 rounded-full border-[1.5px] border-[#F5C542]/80 bg-[#0F1E30]/75 flex items-center justify-center shadow-inner group-hover:scale-105 transition-transform">
                       <svg
                         viewBox="0 0 120 120"
                         className="w-32 h-32 text-[#F5C542]"
                         aria-hidden="true"
+                        data-testid="passport-cover-emblem-svg"
                       >
                         {/* Outer Guilloché Compass Ring */}
                         <circle
@@ -338,48 +618,101 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                           strokeWidth="1.5"
                         />
 
-                        {/* Embossed T-Shirt Icon on Front Cover */}
-                        <path
-                          d="M44 33 C50 40, 70 40, 76 33 L95 43 L87 61 L77 55 L77 90 L43 90 L43 55 L33 61 L25 43 Z"
-                          fill="rgba(245, 197, 66, 0.16)"
-                          stroke="currentColor"
-                          strokeWidth="2.6"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        {/* Collar & Tailor Measurement Crosshairs on T-Shirt */}
-                        <path
-                          d="M46 35 C52 43, 68 43, 74 35"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.6"
-                        />
-                        <line
-                          x1="43"
-                          y1="63"
-                          x2="77"
-                          y2="63"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          strokeDasharray="3 2"
-                        />
-                        <line
-                          x1="60"
-                          y1="40"
-                          x2="60"
-                          y2="90"
-                          stroke="currentColor"
-                          strokeWidth="1.2"
-                          strokeDasharray="2 2"
-                          strokeOpacity="0.75"
-                        />
+                        {fitMode === 'womens' ? (
+                          /* Embossed Kurti / Tunic Line-Art Emblem on Navy Cover (exact 24x24 geometry) */
+                          <svg
+                            x="27"
+                            y="27"
+                            width="66"
+                            height="66"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          >
+                            <path
+                              d="M9 3.5 L6.5 4.5 L3.5 9.5 L6 11 L7.5 8.5 L7.2 13 L6.5 20.5 L17.5 20.5 L16.8 13 L16.5 8.5 L18 11 L20.5 9.5 L17.5 4.5 L15 3.5"
+                              fill="rgba(245, 197, 66, 0.16)"
+                            />
+                            <path d="M9 3.5 L12 6.5 L15 3.5" />
+                            <path d="M12 6.5 L12 9.5" />
+                            <path d="M6.8 16.5 L7.8 16.5" />
+                            <path d="M16.2 16.5 L17.2 16.5" />
+                            {/* Bust, Waist & Hip 3-zone dashed tailor measurement ticks */}
+                            <line
+                              x1="7.5"
+                              y1="9.8"
+                              x2="16.5"
+                              y2="9.8"
+                              strokeWidth="0.95"
+                              strokeDasharray="1.4 1.1"
+                              strokeOpacity="0.85"
+                            />
+                            <line
+                              x1="7.3"
+                              y1="13.0"
+                              x2="16.7"
+                              y2="13.0"
+                              strokeWidth="0.95"
+                              strokeDasharray="1.4 1.1"
+                              strokeOpacity="0.85"
+                            />
+                            <line
+                              x1="6.9"
+                              y1="16.5"
+                              x2="17.1"
+                              y2="16.5"
+                              strokeWidth="0.95"
+                              strokeDasharray="1.4 1.1"
+                              strokeOpacity="0.85"
+                            />
+                          </svg>
+                        ) : (
+                          /* Embossed T-Shirt Icon on Front Cover */
+                          <g>
+                            <path
+                              d="M44 33 C50 40, 70 40, 76 33 L95 43 L87 61 L77 55 L77 90 L43 90 L43 55 L33 61 L25 43 Z"
+                              fill="rgba(245, 197, 66, 0.16)"
+                              stroke="currentColor"
+                              strokeWidth="2.6"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                            <path
+                              d="M46 35 C52 43, 68 43, 74 35"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="1.6"
+                            />
+                            <line
+                              x1="43"
+                              y1="63"
+                              x2="77"
+                              y2="63"
+                              stroke="currentColor"
+                              strokeWidth="1.4"
+                              strokeDasharray="3 2"
+                            />
+                            <line
+                              x1="60"
+                              y1="40"
+                              x2="60"
+                              y2="90"
+                              stroke="currentColor"
+                              strokeWidth="1.2"
+                              strokeDasharray="2 2"
+                              strokeOpacity="0.75"
+                            />
+                          </g>
+                        )}
                       </svg>
                     </div>
                   </div>
 
                   {/* Bottom Biometric Chip Emblem + Open Prompt */}
                   <div className="space-y-2 w-full">
-                    {/* International Biometric E-Passport Symbol */}
                     <div className="mx-auto w-10 h-6 rounded border-[1.5px] border-[#F5C542] bg-[#F5C542]/15 flex items-center justify-center">
                       <svg
                         className="w-6 h-4 text-[#F5C542]"
@@ -408,12 +741,22 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
             <div className="w-full bg-white border-[1.5px] border-[#141413] rounded-2xl p-3 flex items-center justify-between gap-2">
               <div className="text-left">
                 <span className="block text-[9px] font-mono-tabular uppercase tracking-wider text-[#141413]/65 font-bold">
-                  CURRENT STAMPED PROFILE
+                  CURRENT STAMPED PROFILE ({savedStampState.label})
                 </span>
-                <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5">
-                  {heightCm} cm · Chest {formatMeasure(liveBioData.chest_cm, unit)} ·
-                  Shoulder {formatMeasure(liveBioData.shoulder_cm, unit)}
-                </span>
+                {fitMode === 'womens' ? (
+                  <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5">
+                    {womenProfile.heightCm} cm · Bust{' '}
+                    {formatMeasure(womenProfile.bustCm, unit)} · Waist{' '}
+                    {formatMeasure(womenProfile.waistCm, unit)} · Hip{' '}
+                    {formatMeasure(womenProfile.hipCm, unit)}
+                  </span>
+                ) : (
+                  <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5">
+                    {passport.height_cm} cm · Chest{' '}
+                    {formatMeasure(passport.chest_cm, unit)} · Shoulder{' '}
+                    {formatMeasure(passport.shoulder_cm, unit)}
+                  </span>
+                )}
               </div>
               <button
                 type="button"
@@ -426,7 +769,7 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
             </div>
           </div>
         ) : (
-          /* STAGE B: OPEN PHYSICAL BIOMETRIC PASSPORT INTERNAL PAGES (Frame 1) */
+          /* STAGE B: OPEN PHYSICAL BIOMETRIC PASSPORT INTERNAL PAGES */
           <div
             className="p-4 space-y-4 animate-tailor-page-open"
             data-testid="open-passport-stage"
@@ -486,7 +829,7 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                     fill="url(#passport-fine-grid)"
                   />
 
-                  {/* Central High-Visibility Iridescent Guilloché Medallion Rosette (matching Frame 1) */}
+                  {/* Central High-Visibility Iridescent Guilloché Medallion Rosette */}
                   <g transform="translate(195, 76)">
                     <circle r="72" fill="url(#rosette-glow)" />
                     {[0, 15, 30, 45, 60, 75, 90, 105, 120, 135, 150, 165].map(
@@ -540,18 +883,38 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                       strokeWidth="1.15"
                       strokeOpacity="0.68"
                     />
-                    {/* Center T-Shirt Watermark inside the Guilloché Rosette */}
-                    <path
-                      d="M-8 -11 C-4 -7, 4 -7, 8 -11 L17 -6 L14 3 L9 0 L9 15 L-9 15 L-9 0 L-14 3 L-17 -6 Z"
-                      fill="rgba(255,255,255,0.45)"
-                      stroke="#0F172A"
-                      strokeWidth="1.3"
-                      strokeOpacity="0.75"
-                    />
+                    {fitMode === 'womens' ? (
+                      <g
+                        transform="translate(-18, -18) scale(1.5)"
+                        stroke="#0F172A"
+                        strokeWidth="1.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeOpacity="0.8"
+                        fill="none"
+                      >
+                        <path
+                          d="M9 3.5 L6.5 4.5 L3.5 9.5 L6 11 L7.5 8.5 L7.2 13 L6.5 20.5 L17.5 20.5 L16.8 13 L16.5 8.5 L18 11 L20.5 9.5 L17.5 4.5 L15 3.5"
+                          fill="rgba(255,255,255,0.45)"
+                        />
+                        <path d="M9 3.5 L12 6.5 L15 3.5" />
+                        <path d="M12 6.5 L12 9.5" />
+                        <path d="M6.8 16.5 L7.8 16.5" />
+                        <path d="M16.2 16.5 L17.2 16.5" />
+                      </g>
+                    ) : (
+                      <path
+                        d="M-8 -11 C-4 -7, 4 -7, 8 -11 L17 -6 L14 3 L9 0 L9 15 L-9 15 L-9 0 L-14 3 L-17 -6 Z"
+                        fill="rgba(255,255,255,0.45)"
+                        stroke="#0F172A"
+                        strokeWidth="1.3"
+                        strokeOpacity="0.75"
+                      />
+                    )}
                   </g>
                 </svg>
 
-                {/* Vertical Perforated Serial Number along Left Margin (matching AB 0123456789 in Frame 1) */}
+                {/* Vertical Perforated Serial Number along Left Margin */}
                 <div className="absolute top-0 bottom-9 left-2.5 flex items-center">
                   <span
                     className="font-mono-tabular text-[14px] font-bold tracking-[0.2em] text-[#1E293B]/80 select-none"
@@ -560,32 +923,28 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                       transform: 'rotate(180deg)',
                     }}
                   >
-                    DRP-IN-2026
+                    {fitMode === 'womens' ? 'DRP-W-2026' : 'DRP-IN-2026'}
                   </span>
                 </div>
 
-                {/* Official Circular Passport Visa Ink Stamp (Top-Left/Center-Left) */}
+                {/* Official Circular Passport Visa Ink Stamp */}
                 <div className="absolute top-2.5 left-9 pointer-events-none select-none -rotate-6">
                   <div className="px-2 py-0.5 rounded-full border-[1.5px] border-dashed border-[#C84B31]/80 bg-white/60 text-[8.5px] font-mono-tabular font-bold uppercase tracking-widest text-[#C84B31]">
                     DRAPE ATELIER · ISSUED 2026
                   </div>
                 </div>
 
-                {/* Crisp Corner Status Stamp (Top-Right of Passport Page) */}
+                {/* Crisp Corner Status Stamp (Strictly synced with saved calibration state) */}
                 <div className="absolute top-2.5 right-3">
                   <div
                     data-testid="passport-corner-stamp"
-                    className={`px-2.5 py-1 border-[1.5px] rounded-md font-mono-tabular text-[10px] font-bold uppercase tracking-wider -rotate-2 shadow-xs whitespace-nowrap ${
-                      isTier2Active
-                        ? 'border-[#166534] bg-[#ECFDF3] text-[#166534]'
-                        : 'border-[#B45309] bg-[#FEF3C7] text-[#B45309]'
-                    }`}
+                    className={`px-2.5 py-1 border-[1.5px] rounded-md font-mono-tabular text-[10px] font-bold uppercase tracking-wider -rotate-2 shadow-xs whitespace-nowrap ${savedStampState.className}`}
                   >
-                    {isTier2Active ? 'TIER 2 · VERIFIED ✓' : 'TIER 1 · ESTIMATED'}
+                    {savedStampState.label}
                   </div>
                 </div>
 
-                {/* Bottom Band of Biometric Watermark: INTERNATIONAL PASSPORT [emblem] INTERNATIONAL PASSPORT */}
+                {/* Bottom Band of Biometric Watermark */}
                 <div className="absolute bottom-0 left-0 right-0 bg-[#E6F3F6]/95 border-t-[1.5px] border-[#1E4E5F]/45 px-4 py-1.5 flex items-center justify-between">
                   <div className="leading-none">
                     <span className="block text-[7.5px] font-mono-tabular uppercase tracking-[0.24em] text-[#1E4E5F] font-bold">
@@ -596,7 +955,6 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                     </span>
                   </div>
 
-                  {/* Biometric Passport Emblem Shield */}
                   <div className="w-8 h-8 rounded-md border-[1.5px] border-[#0F3644] bg-[#C8E7EE] flex items-center justify-center shadow-2xs">
                     <svg
                       className="w-4 h-4 text-[#0F3644]"
@@ -621,7 +979,7 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                 </div>
               </div>
 
-              {/* CENTER BOOKLET SPINE FOLD CREASE (Separating Upper Watermark Page & Lower Biometric Data Page) */}
+              {/* CENTER BOOKLET SPINE FOLD CREASE */}
               <div
                 className="h-2.5 w-full bg-gradient-to-b from-[#141413]/20 via-[#141413]/5 to-transparent border-b border-dashed border-[#141413]/40 flex items-center justify-between px-3"
                 aria-hidden="true"
@@ -630,7 +988,7 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                 <span className="w-2 h-[1.5px] bg-[#C84B31]" />
               </div>
 
-              {/* LOWER BIOMETRIC DATA PAGE (Where User Sets Measurements Inside the Open Passport) */}
+              {/* LOWER BIOMETRIC DATA PAGE */}
               <div
                 className="p-3.5 space-y-3.5 relative"
                 style={{
@@ -638,445 +996,1088 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                     'linear-gradient(180deg, #F6F3EB 0%, #EFECE2 100%)',
                 }}
               >
-                {/* Official Biometric Data Page Header Strip */}
-                <div className="flex items-center justify-between border-b border-[#1E4E5F]/35 pb-1.5 text-[9px] font-mono-tabular uppercase tracking-[0.16em] text-[#0F3644] font-bold">
-                  <span>PAGE 02 · BIOMETRIC FIT SPECIFICATION</span>
-                  <span>TYPE: P · CODE: IND</span>
+                {/* Official Biometric Data Page Header Strip with [ Men's | Women's ] Switch */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1E4E5F]/35 pb-2">
+                  <span className="text-[9px] font-mono-tabular uppercase tracking-[0.14em] text-[#0F3644] font-bold">
+                    PAGE 02 ·{' '}
+                    {fitMode === 'womens'
+                      ? "WOMEN'S 3-ZONE BIOMETRIC SHEET"
+                      : 'BIOMETRIC FIT SPECIFICATION'}
+                  </span>
+                  {renderModeSwitchPill('passport-open')}
                 </div>
 
-                {/* Passport Identity & Bio-Data Summary Row (With Mini Garment Biometric Frame + Numbered Passport Fields) */}
-                <div
-                  data-testid="passport-biodata-grid"
-                  className="grid grid-cols-[56px_1fr] gap-2 bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2 shadow-[2px_2px_0px_rgba(20,20,19,0.15)]"
-                >
-                  {/* Mini Passport Holder Garment Photo Frame */}
-                  <div className="rounded-lg border-[1.5px] border-[#1E4E5F] bg-[#E6F3F6] flex flex-col items-center justify-center p-1 text-[#0F3644]">
-                    <svg
-                      viewBox="0 0 48 48"
-                      className="w-8 h-8"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.2"
+                {/* ============================================================
+                    WOMEN'S OPEN PASSPORT CONTENT
+                   ============================================================ */}
+                {fitMode === 'womens' ? (
+                  <>
+                    {/* Women's Biometric Summary Strip: 01/HEIGHT, 02/BUST, 03/WAIST, 04/HIP */}
+                    <div
+                      data-testid="passport-womens-biodata-grid"
+                      className="grid grid-cols-[54px_1fr] gap-2 bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2 shadow-[2px_2px_0px_rgba(20,20,19,0.15)]"
                     >
-                      <path d="M16 8 C20 13, 28 13, 32 8 L43 14 L39 24 L33 20 L33 41 L15 41 L15 20 L9 24 L5 14 Z" />
-                    </svg>
-                    <span className="text-[7px] font-mono-tabular font-bold uppercase tracking-wider mt-0.5">
-                      FIT ID
-                    </span>
-                  </div>
+                      <div className="rounded-lg border-[1.5px] border-[#1E4E5F] bg-[#E6F3F6] flex flex-col items-center justify-center p-1 text-[#0F3644]">
+                        <KurtiTunicIcon className="w-8 h-8" strokeWidth={1.5} />
+                        <span className="text-[7px] font-mono-tabular font-bold uppercase tracking-wider mt-0.5">
+                          KURTI ID
+                        </span>
+                      </div>
 
-                  {/* Numbered Official Passport Bio-Data Fields */}
-                  <div className="grid grid-cols-4 gap-1.5 items-center">
-                    <div>
-                      <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
-                        01/HEIGHT
-                      </span>
-                      <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
-                        {heightCm} cm
-                      </span>
+                      <div className="grid grid-cols-4 gap-1.5 items-center">
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            01/HEIGHT
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
+                            {wHeightCm} cm
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            02/BUST
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
+                            {formatMeasure(liveWomenBioData.bustCm, unit)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            03/WAIST
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
+                            {formatMeasure(liveWomenBioData.waistCm, unit)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            04/HIP
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#C84B31] mt-0.5 whitespace-nowrap">
+                            {formatMeasure(liveWomenBioData.hipCm, unit)}
+                          </span>
+                        </div>
+                      </div>
                     </div>
-                    <div>
-                      <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
-                        02/CHEST
-                      </span>
-                      <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
-                        {formatMeasure(liveBioData.chest_cm, unit)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
-                        03/SHLDR
-                      </span>
-                      <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
-                        {formatMeasure(liveBioData.shoulder_cm, unit)}
-                      </span>
-                    </div>
-                    <div>
-                      <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
-                        04/METHOD
-                      </span>
-                      <span className="block text-[11px] font-mono-tabular font-bold text-[#C84B31] mt-0.5 whitespace-nowrap">
-                        {liveBioData.baselineText}
-                      </span>
-                    </div>
-                  </div>
-                </div>
 
-                {/* Two Clean Tabs Inside Passport Data Page */}
-                <div
-                  className="grid grid-cols-2 gap-1.5 p-1 bg-[#E4DFD3] border-[1.5px] border-[#141413] rounded-xl"
-                  role="tablist"
-                  aria-label="Fit Passport Calibration Mode"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'best_shirt'}
-                    onClick={() => setActiveTab('best_shirt')}
-                    data-testid="passport-tab-best-shirt"
-                    className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      activeTab === 'best_shirt'
-                        ? 'bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
-                        : 'text-[#141413]/75 hover:text-[#141413]'
-                    }`}
-                  >
-                    1 Best-Fit Shirt ★
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'quick'}
-                    onClick={() => setActiveTab('quick')}
-                    data-testid="passport-tab-quick-setup"
-                    className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                      activeTab === 'quick'
-                        ? 'bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
-                        : 'text-[#141413]/75 hover:text-[#141413]'
-                    }`}
-                  >
-                    Quick Setup (15s)
-                  </button>
-                </div>
-
-                {/* TAB 1 (DEFAULT / HIGHLIGHTED): 1 Best-Fit Shirt ★ (Tier 2 Favorite-Garment Calibration) */}
-                {activeTab === 'best_shirt' && (
-                  <div className="space-y-3" data-testid="passport-tier2-panel">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs text-[#141413]/85 font-medium leading-snug">
-                        Measure 1 tee or shirt you love flat on a table.
-                      </p>
+                    {/* Women's 2 Primary Tabs: Tab 1 (Default): Tape / Best-Fit Kurti ★ | Tab 2: Quick Setup (15s) */}
+                    <div
+                      className="grid grid-cols-2 gap-1.5 p-1 bg-[#E4DFD3] border-[1.5px] border-[#141413] rounded-xl"
+                      role="tablist"
+                      aria-label="Women's Fit Passport Calibration Mode"
+                    >
                       <button
                         type="button"
-                        onClick={() => setShowSvgGuide((prev) => !prev)}
-                        className="text-[11px] font-mono-tabular font-semibold text-[#C84B31] underline underline-offset-2 shrink-0 cursor-pointer"
+                        role="tab"
+                        aria-selected={womenActiveTab === 'tier2'}
+                        onClick={() => setWomenActiveTab('tier2')}
+                        data-testid="womens-passport-tab-tier2"
+                        className={`py-2 px-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          womenActiveTab === 'tier2'
+                            ? 'bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
+                            : 'text-[#141413]/75 hover:text-[#141413]'
+                        }`}
                       >
-                        {showSvgGuide ? 'Hide Flat Guide ▴' : 'Where to Measure ▾'}
+                        Tape / Best-Fit Kurti ★
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={womenActiveTab === 'quick'}
+                        onClick={() => setWomenActiveTab('quick')}
+                        data-testid="womens-passport-tab-quick"
+                        className={`py-2 px-2 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          womenActiveTab === 'quick'
+                            ? 'bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
+                            : 'text-[#141413]/75 hover:text-[#141413]'
+                        }`}
+                      >
+                        Quick Setup (15s)
                       </button>
                     </div>
 
-                    {showSvgGuide && (
-                      <MeasurementGuideDiagram
-                        mode="garment"
-                        garmentType={favGarmentType}
-                        activeField={activeGarmentField}
-                        compact
-                      />
+                    {/* WOMEN'S TAB 1: Tape / Best-Fit Kurti ★ */}
+                    {womenActiveTab === 'tier2' && (
+                      <div
+                        className="space-y-3"
+                        data-testid="womens-passport-tier2-panel"
+                      >
+                        {/* Compact Sub-Toggle between Body Tape (Bust/Waist/Hip) and Measure 1 Favorite Kurti/Top */}
+                        <div
+                          className="grid grid-cols-2 gap-1 p-0.5 bg-white border-[1.5px] border-[#141413] rounded-lg"
+                          role="group"
+                          aria-label="Tier 2 Measurement Method"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setWomenTier2SubMode('body_tape')}
+                            data-testid="womens-submode-body-tape"
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                              womenTier2SubMode === 'body_tape'
+                                ? 'bg-[#141413] text-[#FBF9F5]'
+                                : 'text-[#141413]/75 hover:bg-[#F3EFE6]'
+                            }`}
+                          >
+                            Body Tape (Bust/Waist/Hip)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setWomenTier2SubMode('favorite_garment')
+                            }
+                            data-testid="womens-submode-fav-kurti"
+                            className={`py-1.5 px-2 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                              womenTier2SubMode === 'favorite_garment'
+                                ? 'bg-[#141413] text-[#FBF9F5]'
+                                : 'text-[#141413]/75 hover:bg-[#F3EFE6]'
+                            }`}
+                          >
+                            Measure 1 Favorite Kurti/Top
+                          </button>
+                        </div>
+
+                        {womenTier2SubMode === 'body_tape' ? (
+                          <div
+                            className="space-y-2.5"
+                            data-testid="womens-body-tape-inputs"
+                          >
+                            <p className="text-xs text-[#141413]/80 font-medium">
+                              Enter your full-around body tape measurements in{' '}
+                              <strong>{unit.toUpperCase()}</strong>:
+                            </p>
+                            <div className="grid grid-cols-2 gap-2">
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                                <label
+                                  htmlFor="womens-tape-bust"
+                                  className="block text-[11px] font-bold text-[#141413] mb-1"
+                                >
+                                  1. Bust ({unit})
+                                </label>
+                                <input
+                                  id="womens-tape-bust"
+                                  type="number"
+                                  step="0.5"
+                                  value={convertCmToUnit(wTapeBustCm, unit)}
+                                  onChange={(e) =>
+                                    setWTapeBustCm(
+                                      convertUnitToCm(
+                                        Number(e.target.value) || 0,
+                                        unit
+                                      )
+                                    )
+                                  }
+                                  className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                                />
+                              </div>
+
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                                <label
+                                  htmlFor="womens-tape-waist"
+                                  className="block text-[11px] font-bold text-[#141413] mb-1"
+                                >
+                                  2. Waist ({unit})
+                                </label>
+                                <input
+                                  id="womens-tape-waist"
+                                  type="number"
+                                  step="0.5"
+                                  value={convertCmToUnit(wTapeWaistCm, unit)}
+                                  onChange={(e) =>
+                                    setWTapeWaistCm(
+                                      convertUnitToCm(
+                                        Number(e.target.value) || 0,
+                                        unit
+                                      )
+                                    )
+                                  }
+                                  className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                                />
+                              </div>
+
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                                <label
+                                  htmlFor="womens-tape-hip"
+                                  className="block text-[11px] font-bold text-[#141413] mb-1"
+                                >
+                                  3. Hip ({unit})
+                                </label>
+                                <input
+                                  id="womens-tape-hip"
+                                  type="number"
+                                  step="0.5"
+                                  value={convertCmToUnit(wTapeHipCm, unit)}
+                                  onChange={(e) =>
+                                    setWTapeHipCm(
+                                      convertUnitToCm(
+                                        Number(e.target.value) || 0,
+                                        unit
+                                      )
+                                    )
+                                  }
+                                  className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                                />
+                              </div>
+
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                                <label
+                                  htmlFor="womens-tape-height"
+                                  className="block text-[11px] font-bold text-[#141413] mb-1"
+                                >
+                                  4. Height (cm)
+                                </label>
+                                <input
+                                  id="womens-tape-height"
+                                  type="number"
+                                  min={140}
+                                  max={195}
+                                  value={wHeightCm}
+                                  onChange={(e) =>
+                                    setWHeightCm(
+                                      Math.min(
+                                        195,
+                                        Math.max(
+                                          140,
+                                          Number(e.target.value) || 162
+                                        )
+                                      )
+                                    )
+                                  }
+                                  className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        ) : (
+                          /* Sub-Mode B: Measure 1 Favorite Kurti/Top */
+                          <div
+                            className="space-y-2.5"
+                            data-testid="womens-fav-kurti-inputs"
+                          >
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <span className="block text-[9.5px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                                  GARMENT CUT
+                                </span>
+                                <div className="grid grid-cols-2 border-[1.5px] border-[#141413] rounded-lg bg-white overflow-hidden">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setWFavGarmentType('straight_kurti')
+                                    }
+                                    className={`py-1.5 text-[11px] font-bold cursor-pointer ${
+                                      wFavGarmentType !== 'top'
+                                        ? 'bg-[#141413] text-[#FBF9F5]'
+                                        : 'text-[#141413]'
+                                    }`}
+                                  >
+                                    Kurti
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setWFavGarmentType('top')}
+                                    className={`py-1.5 text-[11px] font-bold cursor-pointer ${
+                                      wFavGarmentType === 'top'
+                                        ? 'bg-[#141413] text-[#FBF9F5]'
+                                        : 'text-[#141413]'
+                                    }`}
+                                  >
+                                    Top
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div>
+                                <span className="block text-[9.5px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                                  HOW IT FITS YOU
+                                </span>
+                                <div className="grid grid-cols-3 border-[1.5px] border-[#141413] rounded-lg bg-white overflow-hidden">
+                                  {(
+                                    [
+                                      'fitted',
+                                      'regular',
+                                      'relaxed',
+                                    ] as WomenFitStyle[]
+                                  ).map((st) => (
+                                    <button
+                                      key={st}
+                                      type="button"
+                                      onClick={() => setWFavFitStyle(st)}
+                                      className={`py-1.5 text-[10.5px] font-bold capitalize cursor-pointer ${
+                                        wFavFitStyle === st
+                                          ? 'bg-[#141413] text-[#FBF9F5]'
+                                          : 'text-[#141413]'
+                                      }`}
+                                    >
+                                      {st}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-between bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl px-2.5 py-1.5">
+                              <span className="text-[11px] font-bold text-[#141413]">
+                                Tape Method:
+                              </span>
+                              <div className="inline-flex border border-[#141413] rounded-md bg-white p-0.5 text-[10px] font-mono-tabular">
+                                <button
+                                  type="button"
+                                  onClick={() => setWFavMeasureMode('half')}
+                                  className={`px-2 py-0.5 rounded-xs font-bold cursor-pointer ${
+                                    wFavMeasureMode === 'half'
+                                      ? 'bg-[#141413] text-white'
+                                      : 'text-[#141413]/70'
+                                  }`}
+                                >
+                                  Laid Flat (Half)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setWFavMeasureMode('full')}
+                                  className={`px-2 py-0.5 rounded-xs font-bold cursor-pointer ${
+                                    wFavMeasureMode === 'full'
+                                      ? 'bg-[#141413] text-white'
+                                      : 'text-[#141413]/70'
+                                  }`}
+                                >
+                                  Full Around
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-4 gap-1.5">
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                                <label
+                                  htmlFor="w-fav-bust"
+                                  className="block text-[10px] font-bold text-[#141413] mb-1 truncate"
+                                >
+                                  Bust ({unit})
+                                </label>
+                                <input
+                                  id="w-fav-bust"
+                                  type="number"
+                                  step="0.5"
+                                  value={convertCmToUnit(
+                                    wFavMeasureMode === 'half'
+                                      ? wFavFullBustCm / 2
+                                      : wFavFullBustCm,
+                                    unit
+                                  )}
+                                  onChange={(e) => {
+                                    const cm = convertUnitToCm(
+                                      Number(e.target.value) || 0,
+                                      unit
+                                    );
+                                    setWFavFullBustCm(
+                                      Math.round(
+                                        (wFavMeasureMode === 'half'
+                                          ? cm * 2
+                                          : cm) * 10
+                                      ) / 10
+                                    );
+                                  }}
+                                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                                />
+                              </div>
+
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                                <label
+                                  htmlFor="w-fav-waist"
+                                  className="block text-[10px] font-bold text-[#141413] mb-1 truncate"
+                                >
+                                  Waist ({unit})
+                                </label>
+                                <input
+                                  id="w-fav-waist"
+                                  type="number"
+                                  step="0.5"
+                                  value={convertCmToUnit(
+                                    wFavMeasureMode === 'half'
+                                      ? wFavFullWaistCm / 2
+                                      : wFavFullWaistCm,
+                                    unit
+                                  )}
+                                  onChange={(e) => {
+                                    const cm = convertUnitToCm(
+                                      Number(e.target.value) || 0,
+                                      unit
+                                    );
+                                    setWFavFullWaistCm(
+                                      Math.round(
+                                        (wFavMeasureMode === 'half'
+                                          ? cm * 2
+                                          : cm) * 10
+                                      ) / 10
+                                    );
+                                  }}
+                                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                                />
+                              </div>
+
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                                <label
+                                  htmlFor="w-fav-hip"
+                                  className="block text-[10px] font-bold text-[#141413] mb-1 truncate"
+                                >
+                                  Hip ({unit})
+                                </label>
+                                <input
+                                  id="w-fav-hip"
+                                  type="number"
+                                  step="0.5"
+                                  value={convertCmToUnit(
+                                    wFavMeasureMode === 'half'
+                                      ? wFavFullHipCm / 2
+                                      : wFavFullHipCm,
+                                    unit
+                                  )}
+                                  onChange={(e) => {
+                                    const cm = convertUnitToCm(
+                                      Number(e.target.value) || 0,
+                                      unit
+                                    );
+                                    setWFavFullHipCm(
+                                      Math.round(
+                                        (wFavMeasureMode === 'half'
+                                          ? cm * 2
+                                          : cm) * 10
+                                      ) / 10
+                                    );
+                                  }}
+                                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                                />
+                              </div>
+
+                              <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                                <label
+                                  htmlFor="w-fav-height"
+                                  className="block text-[10px] font-bold text-[#141413] mb-1 truncate"
+                                >
+                                  Height (cm)
+                                </label>
+                                <input
+                                  id="w-fav-height"
+                                  type="number"
+                                  min={140}
+                                  max={195}
+                                  value={wHeightCm}
+                                  onChange={(e) =>
+                                    setWHeightCm(
+                                      Math.min(
+                                        195,
+                                        Math.max(
+                                          140,
+                                          Number(e.target.value) || 162
+                                        )
+                                      )
+                                    )
+                                  }
+                                  className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
+                                />
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
 
-                    {/* Garment Type + Fit Style */}
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div>
-                        <span className="block text-[9.5px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
-                          FIELD 05 · GARMENT TYPE
-                        </span>
-                        <div className="grid grid-cols-2 border-[1.5px] border-[#141413] rounded-lg bg-white overflow-hidden">
-                          <button
-                            type="button"
-                            onClick={() => setFavGarmentType('tshirt')}
-                            className={`py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                              favGarmentType === 'tshirt'
-                                ? 'bg-[#141413] text-[#FBF9F5]'
-                                : 'text-[#141413] hover:bg-[#F3EFE6]'
-                            }`}
-                          >
-                            T-Shirt
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setFavGarmentType('shirt')}
-                            className={`py-1.5 text-xs font-bold transition-colors cursor-pointer ${
-                              favGarmentType === 'shirt'
-                                ? 'bg-[#141413] text-[#FBF9F5]'
-                                : 'text-[#141413] hover:bg-[#F3EFE6]'
-                            }`}
-                          >
-                            Shirt
-                          </button>
-                        </div>
-                      </div>
-
-                      <div>
-                        <span className="block text-[9.5px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
-                          FIELD 06 · HOW IT FITS
-                        </span>
-                        <div className="grid grid-cols-3 border-[1.5px] border-[#141413] rounded-lg bg-white overflow-hidden">
-                          {(
-                            ['slim', 'regular', 'oversized'] as FitPreference[]
-                          ).map((pref) => (
-                            <button
-                              key={pref}
-                              type="button"
-                              onClick={() => setFavFitStyle(pref)}
-                              className={`py-1.5 text-[11px] font-bold capitalize transition-colors cursor-pointer ${
-                                favFitStyle === pref
-                                  ? 'bg-[#141413] text-[#FBF9F5]'
-                                  : 'text-[#141413] hover:bg-[#F3EFE6]'
-                              }`}
+                    {/* WOMEN'S TAB 2: Quick Setup (15s) (Height, Usual Indian Size XS/34 – 3XL/46, Body Proportion) */}
+                    {womenActiveTab === 'quick' && (
+                      <div
+                        className="space-y-3"
+                        data-testid="womens-passport-tier1-panel"
+                      >
+                        {/* 1. Height Slider */}
+                        <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                          <div className="flex items-center justify-between mb-1">
+                            <label
+                              htmlFor="womens-quick-height"
+                              className="text-[11px] font-mono-tabular uppercase font-bold text-[#141413]"
                             >
-                              {pref}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* 1. Chest Width (Pit-to-Pit or Full Around) */}
-                    <div
-                      onMouseEnter={() => setActiveGarmentField('chest')}
-                      className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5 space-y-2"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="passport-fav-chest"
-                          className="text-xs font-bold text-[#141413] inline-flex items-center gap-1"
-                        >
-                          <span>1. Chest Width</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveGarmentField('chest');
-                              setShowSvgGuide(true);
-                            }}
-                            aria-label="Highlight chest measurement line"
-                            className="text-[#141413]/60 hover:text-[#141413]"
-                          >
-                            <HelpCircle className="w-3.5 h-3.5" />
-                          </button>
-                        </label>
-
-                        <div className="inline-flex border border-[#141413] rounded-md bg-white p-0.5 text-[10px] font-mono-tabular">
-                          <button
-                            type="button"
-                            onClick={() => setFavChestMode('half')}
-                            className={`px-2 py-0.5 rounded-xs font-bold cursor-pointer ${
-                              favChestMode === 'half'
-                                ? 'bg-[#141413] text-white'
-                                : 'text-[#141413]/70'
-                            }`}
-                          >
-                            Laid Flat (Half)
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setFavChestMode('full')}
-                            className={`px-2 py-0.5 rounded-xs font-bold cursor-pointer ${
-                              favChestMode === 'full'
-                                ? 'bg-[#141413] text-white'
-                                : 'text-[#141413]/70'
-                            }`}
-                          >
-                            Full Around
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-1.5">
+                              Height
+                            </label>
+                            <span className="text-xs font-mono-tabular font-bold text-[#C84B31]">
+                              {wHeightCm} cm
+                            </span>
+                          </div>
                           <input
-                            id="passport-fav-chest"
-                            type="number"
-                            step="0.5"
-                            value={displayedFavChestVal}
-                            onFocus={() => setActiveGarmentField('chest')}
+                            id="womens-quick-height"
+                            type="range"
+                            min={145}
+                            max={185}
+                            step={1}
+                            value={wHeightCm}
                             onChange={(e) =>
-                              handleFavChestChange(Number(e.target.value) || 0)
+                              setWHeightCm(Number(e.target.value))
                             }
-                            className="w-24 border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                            className="w-full accent-[#141413] cursor-pointer"
                           />
-                          <span className="text-xs font-mono-tabular font-semibold text-[#141413]/75">
-                            {unit}
-                          </span>
                         </div>
-                        <span className="text-xs font-mono-tabular font-semibold text-[#166534]">
-                          = {formatMeasure(favFullChestCm, unit)} full chest
+
+                        {/* 2. Usual Indian Size (XS/34 – 3XL/46) */}
+                        <div>
+                          <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                            FIELD 05 · USUAL INDIAN KURTI / TOP SIZE
+                          </span>
+                          <div className="grid grid-cols-7 gap-1">
+                            {WOMEN_INDIAN_SIZES.map((sz) => {
+                              const meta = WOMEN_INDIAN_SIZE_BASELINES[sz];
+                              const numTag =
+                                meta.label.match(/\((\d+)\)/)?.[1] ?? '';
+                              const active = wIndianSize === sz;
+                              return (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => setWIndianSize(sz)}
+                                  data-testid={`womens-indian-size-${sz}`}
+                                  className={`py-1.5 px-1 rounded-xl border-[1.5px] border-[#141413] text-center transition-all cursor-pointer ${
+                                    active
+                                      ? 'bg-[#F5C542] text-[#141413] font-bold shadow-[1.5px_1.5px_0px_#141413]'
+                                      : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
+                                  }`}
+                                >
+                                  <span className="block text-[11px] font-bold leading-none">
+                                    {sz}
+                                  </span>
+                                  <span className="block text-[9px] font-mono-tabular text-[#141413]/70 mt-0.5">
+                                    ({numTag})
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* 3. Body Proportion (Balanced / Fuller Hip / Fuller Bust / Straight) */}
+                        <div>
+                          <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                            FIELD 06 · BODY PROPORTION
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {WOMEN_PROPORTION_LIST.map((propKey) => {
+                              const mod = WOMEN_PROPORTION_MODIFIERS[propKey];
+                              const active = wProportion === propKey;
+                              return (
+                                <button
+                                  key={propKey}
+                                  type="button"
+                                  onClick={() => setWProportion(propKey)}
+                                  data-testid={`womens-proportion-${propKey}`}
+                                  className={`p-2 text-left rounded-xl border-[1.5px] border-[#141413] transition-all cursor-pointer ${
+                                    active
+                                      ? 'bg-[#F5C542] text-[#141413] shadow-[2px_2px_0px_#141413]'
+                                      : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
+                                  }`}
+                                >
+                                  <span className="block text-xs font-bold">
+                                    {mod.label}
+                                  </span>
+                                  <span className="block text-[10px] text-[#141413]/70">
+                                    {mod.desc}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* 4. Preferred Fit Style */}
+                        <div>
+                          <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                            FIELD 07 · USUAL FIT PREFERENCE
+                          </span>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                'fitted',
+                                'regular',
+                                'relaxed',
+                              ] as WomenFitStyle[]
+                            ).map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setWDefaultFitStyle(st)}
+                                className={`py-1.5 px-2 rounded-xl border-[1.5px] border-[#141413] text-xs font-bold capitalize transition-all cursor-pointer ${
+                                  wDefaultFitStyle === st
+                                    ? 'bg-[#141413] text-[#FBF9F5]'
+                                    : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
+                                }`}
+                              >
+                                {st}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  /* ============================================================
+                     MEN'S OPEN PASSPORT CONTENT (100% Intact)
+                     ============================================================ */
+                  <>
+                    {/* Passport Identity & Bio-Data Summary Row */}
+                    <div
+                      data-testid="passport-biodata-grid"
+                      className="grid grid-cols-[56px_1fr] gap-2 bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2 shadow-[2px_2px_0px_rgba(20,20,19,0.15)]"
+                    >
+                      <div className="rounded-lg border-[1.5px] border-[#1E4E5F] bg-[#E6F3F6] flex flex-col items-center justify-center p-1 text-[#0F3644]">
+                        <svg
+                          viewBox="0 0 48 48"
+                          className="w-8 h-8"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2.2"
+                        >
+                          <path d="M16 8 C20 13, 28 13, 32 8 L43 14 L39 24 L33 20 L33 41 L15 41 L15 20 L9 24 L5 14 Z" />
+                        </svg>
+                        <span className="text-[7px] font-mono-tabular font-bold uppercase tracking-wider mt-0.5">
+                          FIT ID
                         </span>
                       </div>
-                    </div>
 
-                    {/* 2. Shoulder Width & 3. Shirt Length + Your Height */}
-                    <div className="grid grid-cols-3 gap-2">
-                      <div
-                        onMouseEnter={() => setActiveGarmentField('shoulder')}
-                        className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2"
-                      >
-                        <label
-                          htmlFor="passport-fav-shoulder"
-                          className="block text-[11px] font-bold text-[#141413] mb-1 truncate"
-                        >
-                          2. Shoulder ({unit})
-                        </label>
-                        <input
-                          id="passport-fav-shoulder"
-                          type="number"
-                          step="0.5"
-                          value={convertCmToUnit(favShoulderCm, unit)}
-                          onFocus={() => setActiveGarmentField('shoulder')}
-                          onChange={(e) =>
-                            setFavShoulderCm(
-                              convertUnitToCm(Number(e.target.value) || 0, unit)
-                            )
-                          }
-                          className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
-                        />
-                      </div>
-
-                      <div
-                        onMouseEnter={() => setActiveGarmentField('length')}
-                        className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2"
-                      >
-                        <label
-                          htmlFor="passport-fav-length"
-                          className="block text-[11px] font-bold text-[#141413] mb-1 truncate"
-                        >
-                          3. Length ({unit})
-                        </label>
-                        <input
-                          id="passport-fav-length"
-                          type="number"
-                          step="0.5"
-                          value={convertCmToUnit(favLengthCm, unit)}
-                          onFocus={() => setActiveGarmentField('length')}
-                          onChange={(e) =>
-                            setFavLengthCm(
-                              convertUnitToCm(Number(e.target.value) || 0, unit)
-                            )
-                          }
-                          className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
-                        />
-                      </div>
-
-                      <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
-                        <label
-                          htmlFor="passport-tier2-height"
-                          className="block text-[11px] font-bold text-[#141413] mb-1 truncate"
-                        >
-                          Height (cm)
-                        </label>
-                        <input
-                          id="passport-tier2-height"
-                          type="number"
-                          min={145}
-                          max={215}
-                          value={heightCm}
-                          onChange={(e) =>
-                            setHeightCm(
-                              Math.min(
-                                215,
-                                Math.max(145, Number(e.target.value) || 175)
-                              )
-                            )
-                          }
-                          className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* TAB 2: Quick Setup (15s) (Tier 1 Height, Weight, Build) */}
-                {activeTab === 'quick' && (
-                  <div className="space-y-3" data-testid="passport-tier1-panel">
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
-                        <div className="flex items-center justify-between mb-1">
-                          <label
-                            htmlFor="passport-quick-height"
-                            className="text-[11px] font-mono-tabular uppercase font-bold text-[#141413]"
-                          >
-                            Height
-                          </label>
-                          <span className="text-xs font-mono-tabular font-bold text-[#C84B31]">
+                      <div className="grid grid-cols-4 gap-1.5 items-center">
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            01/HEIGHT
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
                             {heightCm} cm
                           </span>
                         </div>
-                        <input
-                          id="passport-quick-height"
-                          type="range"
-                          min={150}
-                          max={205}
-                          step={1}
-                          value={heightCm}
-                          onChange={(e) => setHeightCm(Number(e.target.value))}
-                          className="w-full accent-[#141413] cursor-pointer"
-                        />
-                      </div>
-
-                      <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
-                        <div className="flex items-center justify-between mb-1">
-                          <label
-                            htmlFor="passport-quick-weight"
-                            className="text-[11px] font-mono-tabular uppercase font-bold text-[#141413]"
-                          >
-                            Weight
-                          </label>
-                          <span className="text-xs font-mono-tabular font-bold text-[#C84B31]">
-                            {weightKg} kg
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            02/CHEST
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
+                            {formatMeasure(liveBioData.chest_cm, unit)}
                           </span>
                         </div>
-                        <input
-                          id="passport-quick-weight"
-                          type="range"
-                          min={45}
-                          max={125}
-                          step={1}
-                          value={weightKg}
-                          onChange={(e) => setWeightKg(Number(e.target.value))}
-                          className="w-full accent-[#141413] cursor-pointer"
-                        />
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            03/SHLDR
+                          </span>
+                          <span className="block text-xs font-mono-tabular font-bold text-[#141413] mt-0.5 whitespace-nowrap">
+                            {formatMeasure(liveBioData.shoulder_cm, unit)}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="block text-[8px] font-mono-tabular uppercase tracking-wider text-[#1E4E5F] font-bold">
+                            04/METHOD
+                          </span>
+                          <span className="block text-[11px] font-mono-tabular font-bold text-[#C84B31] mt-0.5 whitespace-nowrap">
+                            {liveBioData.baselineText}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
-                    <div>
-                      <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
-                        FIELD 05 · CHEST &amp; SHOULDER BUILD
-                      </span>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {TORSO_BUILDS.map((b) => (
-                          <button
-                            key={b.id}
-                            type="button"
-                            onClick={() => setTorsoBuild(b.id)}
-                            className={`p-2 text-left rounded-xl border-[1.5px] border-[#141413] transition-all cursor-pointer ${
-                              torsoBuild === b.id
-                                ? 'bg-[#F5C542] text-[#141413] shadow-[2px_2px_0px_#141413]'
-                                : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
-                            }`}
-                          >
-                            <span className="block text-xs font-bold">
-                              {b.label}
-                            </span>
-                            <span className="block text-[10px] text-[#141413]/70">
-                              {b.desc}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
+                    {/* Two Clean Tabs Inside Men's Passport Data Page */}
+                    <div
+                      className="grid grid-cols-2 gap-1.5 p-1 bg-[#E4DFD3] border-[1.5px] border-[#141413] rounded-xl"
+                      role="tablist"
+                      aria-label="Fit Passport Calibration Mode"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'best_shirt'}
+                        onClick={() => setActiveTab('best_shirt')}
+                        data-testid="passport-tab-best-shirt"
+                        className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          activeTab === 'best_shirt'
+                            ? 'bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
+                            : 'text-[#141413]/75 hover:text-[#141413]'
+                        }`}
+                      >
+                        1 Best-Fit Shirt ★
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activeTab === 'quick'}
+                        onClick={() => setActiveTab('quick')}
+                        data-testid="passport-tab-quick-setup"
+                        className={`py-2 px-2.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                          activeTab === 'quick'
+                            ? 'bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
+                            : 'text-[#141413]/75 hover:text-[#141413]'
+                        }`}
+                      >
+                        Quick Setup (15s)
+                      </button>
                     </div>
 
-                    <div>
-                      <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
-                        FIELD 06 · USUAL FIT PREFERENCE
-                      </span>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          ['slim', 'regular', 'oversized'] as FitPreference[]
-                        ).map((pref) => (
+                    {/* MEN'S TAB 1: 1 Best-Fit Shirt ★ */}
+                    {activeTab === 'best_shirt' && (
+                      <div
+                        className="space-y-3"
+                        data-testid="passport-tier2-panel"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-xs text-[#141413]/85 font-medium leading-snug">
+                            Measure 1 tee or shirt you love flat on a table.
+                          </p>
                           <button
-                            key={pref}
                             type="button"
-                            onClick={() => setDefaultPreference(pref)}
-                            className={`py-1.5 px-2 rounded-xl border-[1.5px] border-[#141413] text-xs font-bold capitalize transition-all cursor-pointer ${
-                              defaultPreference === pref
-                                ? 'bg-[#141413] text-[#FBF9F5]'
-                                : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
-                            }`}
+                            onClick={() => setShowSvgGuide((prev) => !prev)}
+                            className="text-[11px] font-mono-tabular font-semibold text-[#C84B31] underline underline-offset-2 shrink-0 cursor-pointer"
                           >
-                            {pref}
+                            {showSvgGuide
+                              ? 'Hide Flat Guide ▴'
+                              : 'Where to Measure ▾'}
                           </button>
-                        ))}
+                        </div>
+
+                        {showSvgGuide && (
+                          <MeasurementGuideDiagram
+                            mode="garment"
+                            garmentType={favGarmentType}
+                            activeField={activeGarmentField}
+                            compact
+                          />
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div>
+                            <span className="block text-[9.5px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                              FIELD 05 · GARMENT TYPE
+                            </span>
+                            <div className="grid grid-cols-2 border-[1.5px] border-[#141413] rounded-lg bg-white overflow-hidden">
+                              <button
+                                type="button"
+                                onClick={() => setFavGarmentType('tshirt')}
+                                className={`py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                  favGarmentType === 'tshirt'
+                                    ? 'bg-[#141413] text-[#FBF9F5]'
+                                    : 'text-[#141413] hover:bg-[#F3EFE6]'
+                                }`}
+                              >
+                                T-Shirt
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setFavGarmentType('shirt')}
+                                className={`py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                                  favGarmentType === 'shirt'
+                                    ? 'bg-[#141413] text-[#FBF9F5]'
+                                    : 'text-[#141413] hover:bg-[#F3EFE6]'
+                                }`}
+                              >
+                                Shirt
+                              </button>
+                            </div>
+                          </div>
+
+                          <div>
+                            <span className="block text-[9.5px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                              FIELD 06 · HOW IT FITS
+                            </span>
+                            <div className="grid grid-cols-3 border-[1.5px] border-[#141413] rounded-lg bg-white overflow-hidden">
+                              {(
+                                [
+                                  'slim',
+                                  'regular',
+                                  'oversized',
+                                ] as FitPreference[]
+                              ).map((pref) => (
+                                <button
+                                  key={pref}
+                                  type="button"
+                                  onClick={() => setFavFitStyle(pref)}
+                                  className={`py-1.5 text-[11px] font-bold capitalize transition-colors cursor-pointer ${
+                                    favFitStyle === pref
+                                      ? 'bg-[#141413] text-[#FBF9F5]'
+                                      : 'text-[#141413] hover:bg-[#F3EFE6]'
+                                  }`}
+                                >
+                                  {pref}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          onMouseEnter={() => setActiveGarmentField('chest')}
+                          className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <label
+                              htmlFor="passport-fav-chest"
+                              className="text-xs font-bold text-[#141413] inline-flex items-center gap-1"
+                            >
+                              <span>1. Chest Width</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setActiveGarmentField('chest');
+                                  setShowSvgGuide(true);
+                                }}
+                                aria-label="Highlight chest measurement line"
+                                className="text-[#141413]/60 hover:text-[#141413]"
+                              >
+                                <HelpCircle className="w-3.5 h-3.5" />
+                              </button>
+                            </label>
+
+                            <div className="inline-flex border border-[#141413] rounded-md bg-white p-0.5 text-[10px] font-mono-tabular">
+                              <button
+                                type="button"
+                                onClick={() => setFavChestMode('half')}
+                                className={`px-2 py-0.5 rounded-xs font-bold cursor-pointer ${
+                                  favChestMode === 'half'
+                                    ? 'bg-[#141413] text-white'
+                                    : 'text-[#141413]/70'
+                                }`}
+                              >
+                                Laid Flat (Half)
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setFavChestMode('full')}
+                                className={`px-2 py-0.5 rounded-xs font-bold cursor-pointer ${
+                                  favChestMode === 'full'
+                                    ? 'bg-[#141413] text-white'
+                                    : 'text-[#141413]/70'
+                                }`}
+                              >
+                                Full Around
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between gap-3">
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                id="passport-fav-chest"
+                                type="number"
+                                step="0.5"
+                                value={displayedFavChestVal}
+                                onFocus={() => setActiveGarmentField('chest')}
+                                onChange={(e) =>
+                                  handleFavChestChange(
+                                    Number(e.target.value) || 0
+                                  )
+                                }
+                                className="w-24 border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                              />
+                              <span className="text-xs font-mono-tabular font-semibold text-[#141413]/75">
+                                {unit}
+                              </span>
+                            </div>
+                            <span className="text-xs font-mono-tabular font-semibold text-[#166534]">
+                              = {formatMeasure(favFullChestCm, unit)} full chest
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-3 gap-2">
+                          <div
+                            onMouseEnter={() =>
+                              setActiveGarmentField('shoulder')
+                            }
+                            className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2"
+                          >
+                            <label
+                              htmlFor="passport-fav-shoulder"
+                              className="block text-[11px] font-bold text-[#141413] mb-1 truncate"
+                            >
+                              2. Shoulder ({unit})
+                            </label>
+                            <input
+                              id="passport-fav-shoulder"
+                              type="number"
+                              step="0.5"
+                              value={convertCmToUnit(favShoulderCm, unit)}
+                              onFocus={() => setActiveGarmentField('shoulder')}
+                              onChange={(e) =>
+                                setFavShoulderCm(
+                                  convertUnitToCm(
+                                    Number(e.target.value) || 0,
+                                    unit
+                                  )
+                                )
+                              }
+                              className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                            />
+                          </div>
+
+                          <div
+                            onMouseEnter={() => setActiveGarmentField('length')}
+                            className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2"
+                          >
+                            <label
+                              htmlFor="passport-fav-length"
+                              className="block text-[11px] font-bold text-[#141413] mb-1 truncate"
+                            >
+                              3. Length ({unit})
+                            </label>
+                            <input
+                              id="passport-fav-length"
+                              type="number"
+                              step="0.5"
+                              value={convertCmToUnit(favLengthCm, unit)}
+                              onFocus={() => setActiveGarmentField('length')}
+                              onChange={(e) =>
+                                setFavLengthCm(
+                                  convertUnitToCm(
+                                    Number(e.target.value) || 0,
+                                    unit
+                                  )
+                                )
+                              }
+                              className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                            />
+                          </div>
+
+                          <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2">
+                            <label
+                              htmlFor="passport-tier2-height"
+                              className="block text-[11px] font-bold text-[#141413] mb-1 truncate"
+                            >
+                              Height (cm)
+                            </label>
+                            <input
+                              id="passport-tier2-height"
+                              type="number"
+                              min={145}
+                              max={215}
+                              value={heightCm}
+                              onChange={(e) =>
+                                setHeightCm(
+                                  Math.min(
+                                    215,
+                                    Math.max(145, Number(e.target.value) || 175)
+                                  )
+                                )
+                              }
+                              className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
+                            />
+                          </div>
+                        </div>
                       </div>
-                    </div>
-                  </div>
+                    )}
+
+                    {/* MEN'S TAB 2: Quick Setup (15s) */}
+                    {activeTab === 'quick' && (
+                      <div
+                        className="space-y-3"
+                        data-testid="passport-tier1-panel"
+                      >
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                            <div className="flex items-center justify-between mb-1">
+                              <label
+                                htmlFor="passport-quick-height"
+                                className="text-[11px] font-mono-tabular uppercase font-bold text-[#141413]"
+                              >
+                                Height
+                              </label>
+                              <span className="text-xs font-mono-tabular font-bold text-[#C84B31]">
+                                {heightCm} cm
+                              </span>
+                            </div>
+                            <input
+                              id="passport-quick-height"
+                              type="range"
+                              min={150}
+                              max={205}
+                              step={1}
+                              value={heightCm}
+                              onChange={(e) =>
+                                setHeightCm(Number(e.target.value))
+                              }
+                              className="w-full accent-[#141413] cursor-pointer"
+                            />
+                          </div>
+
+                          <div className="bg-[#FBF9F5] border-[1.5px] border-[#141413] rounded-xl p-2.5">
+                            <div className="flex items-center justify-between mb-1">
+                              <label
+                                htmlFor="passport-quick-weight"
+                                className="text-[11px] font-mono-tabular uppercase font-bold text-[#141413]"
+                              >
+                                Weight
+                              </label>
+                              <span className="text-xs font-mono-tabular font-bold text-[#C84B31]">
+                                {weightKg} kg
+                              </span>
+                            </div>
+                            <input
+                              id="passport-quick-weight"
+                              type="range"
+                              min={45}
+                              max={125}
+                              step={1}
+                              value={weightKg}
+                              onChange={(e) =>
+                                setWeightKg(Number(e.target.value))
+                              }
+                              className="w-full accent-[#141413] cursor-pointer"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                            FIELD 05 · CHEST &amp; SHOULDER BUILD
+                          </span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {TORSO_BUILDS.map((b) => (
+                              <button
+                                key={b.id}
+                                type="button"
+                                onClick={() => setTorsoBuild(b.id)}
+                                className={`p-2 text-left rounded-xl border-[1.5px] border-[#141413] transition-all cursor-pointer ${
+                                  torsoBuild === b.id
+                                    ? 'bg-[#F5C542] text-[#141413] shadow-[2px_2px_0px_#141413]'
+                                    : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
+                                }`}
+                              >
+                                <span className="block text-xs font-bold">
+                                  {b.label}
+                                </span>
+                                <span className="block text-[10px] text-[#141413]/70">
+                                  {b.desc}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="block text-[10px] font-mono-tabular uppercase tracking-wider text-[#0F3644] font-bold mb-1">
+                            FIELD 06 · USUAL FIT PREFERENCE
+                          </span>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            {(
+                              [
+                                'slim',
+                                'regular',
+                                'oversized',
+                              ] as FitPreference[]
+                            ).map((pref) => (
+                              <button
+                                key={pref}
+                                type="button"
+                                onClick={() => setDefaultPreference(pref)}
+                                className={`py-1.5 px-2 rounded-xl border-[1.5px] border-[#141413] text-xs font-bold capitalize transition-all cursor-pointer ${
+                                  defaultPreference === pref
+                                    ? 'bg-[#141413] text-[#FBF9F5]'
+                                    : 'bg-white text-[#141413] hover:bg-[#F3EFE6]'
+                                }`}
+                              >
+                                {pref}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
 
                 {/* Official Passport Machine-Readable Zone (MRZ) Strip at Bottom of Open Page */}
