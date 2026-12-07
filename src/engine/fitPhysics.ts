@@ -154,8 +154,8 @@ export function deriveBodyMeasurementsFromTier1(
   arm_length_cm: number;
   torso_length_cm: number;
 } {
-  const safeHeight = Math.min(215, Math.max(145, height_cm));
-  const safeWeight = Math.min(145, Math.max(42, weight_kg));
+  const safeHeight = Math.min(220, Math.max(120, height_cm));
+  const safeWeight = Math.min(165, Math.max(38, weight_kg));
   const bmi = safeWeight / Math.pow(safeHeight / 100, 2);
 
   const buildChestOffset: Record<TorsoBuild, number> = {
@@ -245,16 +245,20 @@ export function calibrateBodyFromFavoriteGarment(
 
   return {
     chest_cm:
-      Math.round(Math.max(76, garmentChestCm - easeSubtractor) * 10) / 10,
+      Math.round(
+        Math.min(180, Math.max(55, garmentChestCm - easeSubtractor)) * 10
+      ) / 10,
     shoulder_cm:
       Math.round(
-        Math.max(37, garmentShoulderCm - shoulderSubtractor[garmentFitType]) *
-          10
+        Math.min(
+          65,
+          Math.max(30, garmentShoulderCm - shoulderSubtractor[garmentFitType])
+        ) * 10
       ) / 10,
     arm_length_cm: Math.round(currentHeightCm * 0.34 * 10) / 10,
     torso_length_cm:
       Math.round(
-        Math.max(54, garmentLengthCm - lengthSubtractor[garmentFitType]) * 10
+        Math.max(40, garmentLengthCm - lengthSubtractor[garmentFitType]) * 10
       ) / 10,
   };
 }
@@ -596,29 +600,69 @@ export function evaluateSizeFit(
     lengthTone = lengthRatio > 0.445 || longCm > 4.0 ? 'critical' : 'warning';
   }
 
-  // 5. Internal deterministic sort score (never shown as a fake % in UI)
-  const weightedScore = Math.round(
-    chestScore * 0.48 +
-      shoulderScore * 0.24 +
-      sleeveScore * 0.16 +
-      lengthScore * 0.12
-  );
-  const matchScore = Math.min(99, Math.max(12, weightedScore));
+  // 5. Unclamped raw fit error (never clamped to 0!) & hard veto check
+  const easeMid = (easeMin + easeMax) / 2;
+  const dropMid = (dropSideMin + dropSideMax) / 2;
+
+  const rawChestError =
+    effectiveChestEase <= physicalTightLimit
+      ? 60 + (physicalTightLimit - effectiveChestEase) * 8.0
+      : effectiveChestEase < easeMin
+      ? 12 + (easeMin - effectiveChestEase) * 5.0
+      : effectiveChestEase > easeMax + 5.5
+      ? 45 + (effectiveChestEase - easeMax) * 6.0
+      : effectiveChestEase > easeMax
+      ? 10 + (effectiveChestEase - easeMax) * 3.8
+      : Math.abs(effectiveChestEase - easeMid) * 1.8;
+
+  const rawShoulderError =
+    shoulderDropPerSide < -1.2
+      ? 50 + (-1.2 - shoulderDropPerSide) * 14
+      : shoulderDropPerSide < dropSideMin
+      ? 8 + (dropSideMin - shoulderDropPerSide) * 9
+      : shoulderDropPerSide > dropSideMax
+      ? 8 + (shoulderDropPerSide - dropSideMax) * 7
+      : Math.abs(shoulderDropPerSide - dropMid) * 2.5;
+
+  const rawSleeveError =
+    garment.category === 'shirt' && sleeveDelta < -3.5
+      ? 45 + (-3.5 - sleeveDelta) * 10
+      : Math.max(0, 100 - sleeveScore) * 0.35;
+
+  const rawLengthError = Math.max(0, 100 - lengthScore) * 0.25;
+
+  const rawError =
+    Math.round(
+      (rawChestError + rawShoulderError + rawSleeveError + rawLengthError) * 10
+    ) / 10;
+
+  const hasTightVeto =
+    effectiveChestEase <= physicalTightLimit ||
+    shoulderDropPerSide < -1.2 ||
+    (garment.category === 'shirt' && sleeveDelta < -3.5);
+
+  const hasOversizeVeto =
+    effectiveChestEase > easeMax + 5.5 ||
+    (effectiveChestEase > 25.0 && shoulderDropPerSide > 5.8);
+
+  const isVetoed = hasTightVeto || hasOversizeVeto;
+
+  // Keep match_score unclamped in rank differentiation so ties never happen
+  const matchScore = Math.round((1000 - rawError) * 10) / 10;
 
   let overallTone: FitStatusTone = 'ideal';
   if (
+    isVetoed ||
     chestTone === 'critical' ||
     shoulderTone === 'critical' ||
-    sleeveTone === 'critical' ||
-    matchScore < 65
+    sleeveTone === 'critical'
   ) {
     overallTone = 'critical';
   } else if (
     chestTone === 'warning' ||
     shoulderTone === 'warning' ||
     sleeveTone === 'warning' ||
-    lengthTone === 'warning' ||
-    matchScore < 85
+    lengthTone === 'warning'
   ) {
     overallTone = 'warning';
   }
@@ -810,7 +854,7 @@ export function evaluateSizeFit(
         : `Outside ${capitalize(targetPreference)} Fit`;
   }
 
-  // Initial status tag (refined in analyzeGarmentFit once recommended_size is identified)
+  // Initial status tag (refined in analyzeGarmentFit once bestSize is identified)
   const initialStatusTag = classifySizeStatusTag(
     {
       size: spec.size,
@@ -819,7 +863,7 @@ export function evaluateSizeFit(
       shoulder_drop_per_side_cm: shoulderDropPerSide,
       sleeve_delta_cm: sleeveDelta,
     },
-    overallTone === 'ideal',
+    !isVetoed && overallTone === 'ideal',
     garment.category,
     garment.fabric_profile
   );
@@ -835,6 +879,8 @@ export function evaluateSizeFit(
     spec,
     target_preference: targetPreference,
     match_score: matchScore,
+    raw_error: rawError,
+    is_vetoed: isVetoed,
     overall_tone: overallTone,
     verdict_headline: verdictHeadline,
     verdict_subline: qualitativeTierBadge,
@@ -880,35 +926,55 @@ export function analyzeGarmentFit(
     evaluateSizeFit(spec, passport, targetPreference, garment, unit)
   );
 
-  const rankedByScore = [...rawVerdicts].sort((a, b) => {
-    if (b.match_score !== a.match_score) {
-      return b.match_score - a.match_score;
-    }
-    const [minA, maxA] = a.target_ease_range_cm;
-    const mid = (minA + maxA) / 2;
-    return (
-      Math.abs(a.effective_chest_ease_cm - mid) -
-      Math.abs(b.effective_chest_ease_cm - mid)
-    );
-  });
+  // 1. First consider ONLY non-vetoed sizes and pick the one with the lowest unclamped raw_error
+  const nonVetoed = rawVerdicts
+    .filter((v) => !v.is_vetoed)
+    .sort((a, b) => (a.raw_error ?? 0) - (b.raw_error ?? 0));
 
-  const recommendedSize = rankedByScore[0].size;
+  const sortedAllByRawError = [...rawVerdicts].sort(
+    (a, b) => (a.raw_error ?? 0) - (b.raw_error ?? 0)
+  );
 
-  // Finalize exact size_status_tag and qualitative_tier_badge knowing the #1 recommended size
+  const bestSize: SizeLabel | null =
+    nonVetoed.length > 0 ? nonVetoed[0].size : null;
+
+  const closestFallback = sortedAllByRawError[0];
+  const recommendedSize: SizeLabel = bestSize ?? closestFallback.size;
+
+  // Finalize exact size_status_tag and qualitative_tier_badge knowing bestSize (or null if out-of-range)
   const verdicts = rawVerdicts.map((v) => {
-    const isRec = v.size === recommendedSize;
+    const isBestPick = bestSize !== null && v.size === bestSize;
+    const isClosestFallback =
+      bestSize === null && v.size === closestFallback.size;
     const statusTag = classifySizeStatusTag(
       v,
-      isRec,
+      isBestPick,
       garment.category,
       garment.fabric_profile
     );
-    const tierBadge = getQualitativeTierBadge(statusTag, targetPreference);
+    const tierBadge = getQualitativeTierBadge(
+      statusTag,
+      targetPreference,
+      bestSize === null
+    );
+    const closestFallbackLabel:
+      | 'Closest (Still Too Tight)'
+      | 'Closest (Still Too Loose)'
+      | undefined = isClosestFallback
+      ? v.effective_chest_ease_cm < v.target_ease_range_cm[0] ||
+        v.shoulder_drop_per_side_cm < -1.2 ||
+        (garment.category === 'shirt' && v.sleeve_delta_cm < -3.5)
+        ? 'Closest (Still Too Tight)'
+        : 'Closest (Still Too Loose)'
+      : undefined;
+
     return {
       ...v,
       size_status_tag: statusTag,
       qualitative_tier_badge: tierBadge,
-      verdict_subline: tierBadge,
+      verdict_subline: closestFallbackLabel ?? tierBadge,
+      is_closest_fallback: isClosestFallback,
+      closest_fallback_label: closestFallbackLabel,
     };
   });
 
@@ -918,9 +984,10 @@ export function analyzeGarmentFit(
   }, {} as Record<SizeLabel, FitVerdict>);
 
   const recommendedVerdict = verdictsBySize[recommendedSize];
-  const rankedVerdicts = rankedByScore.map((v) => verdictsBySize[v.size]);
+  const rankedVerdicts = sortedAllByRawError.map((v) => verdictsBySize[v.size]);
 
   return {
+    bestSize,
     recommended_size: recommendedSize,
     recommended_verdict: recommendedVerdict,
     ranked_verdicts: rankedVerdicts,

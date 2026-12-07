@@ -75,6 +75,8 @@ const STATUS_TAG_TONE: Record<SizeStatusTag, FitStatusTone> = {
   'Best Pick': 'ideal',
   'Alt Look': 'warning',
   Snug: 'warning',
+  Loose: 'warning',
+  'Too Tight': 'critical',
   'Too Small': 'critical',
   'Too Huge': 'critical',
 };
@@ -398,21 +400,42 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
               {heroActionHeading}
             </h2>
 
-            {!isRecommendedSelected && (
-              <p className="text-[11px] text-[#6B665E] mt-1">
-                #1 pick for{' '}
-                <strong className="text-[#141413]">
-                  {fitMode === 'womens' ? womenFitStyle : targetPreference}
-                </strong>
-                :{' '}
+            {analysis.bestSize === null ? (
+              <p
+                className="text-[11px] text-[#C84B31] font-semibold mt-1"
+                data-testid="verdict-closest-fallback-banner"
+              >
+                Inspecting{' '}
                 <button
                   type="button"
                   onClick={() => onSelectSize(analysis.recommended_size)}
-                  className="font-bold text-[#166534] underline underline-offset-2 cursor-pointer"
+                  className="font-bold underline underline-offset-2 cursor-pointer"
                 >
-                  Size {analysis.recommended_size} (Best Pick)
-                </button>
+                  Size {analysis.recommended_size}
+                </button>{' '}
+                —{' '}
+                <span>
+                  {analysis.recommended_verdict.closest_fallback_label ??
+                    'Closest (Still Too Tight)'}
+                </span>
               </p>
+            ) : (
+              !isRecommendedSelected && (
+                <p className="text-[11px] text-[#6B665E] mt-1">
+                  #1 pick for{' '}
+                  <strong className="text-[#141413]">
+                    {fitMode === 'womens' ? womenFitStyle : targetPreference}
+                  </strong>
+                  :{' '}
+                  <button
+                    type="button"
+                    onClick={() => onSelectSize(analysis.recommended_size)}
+                    className="font-bold text-[#166534] underline underline-offset-2 cursor-pointer"
+                  >
+                    Size {analysis.recommended_size} (Best Pick)
+                  </button>
+                </p>
+              )
             )}
           </div>
         </div>
@@ -490,7 +513,11 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
               {garment.sizes.map((sz) => {
                 const v = analysis.verdicts_by_size[sz.size];
                 const isSelected = sz.size === selectedSize;
-                const isRec = sz.size === analysis.recommended_size;
+                const isBest =
+                  analysis.bestSize !== null && sz.size === analysis.bestSize;
+                const isClosestFallback =
+                  analysis.bestSize === null &&
+                  sz.size === analysis.recommended_size;
                 const tagTone = STATUS_TAG_TONE[v.size_status_tag];
                 const toneColor = TONE_HEX[tagTone];
 
@@ -499,13 +526,19 @@ export const TailorNotebookVerdict: React.FC<TailorNotebookVerdictProps> = ({
                     key={sz.size}
                     type="button"
                     onClick={() => onSelectSize(sz.size)}
-                    aria-label={`Select Size ${sz.size}, ${v.size_status_tag}`}
+                    aria-label={`Select Size ${sz.size}, ${v.size_status_tag}${
+                      isClosestFallback && v.closest_fallback_label
+                        ? ` (${v.closest_fallback_label})`
+                        : ''
+                    }`}
                     data-testid={`verdict-size-pill-${sz.size}`}
                     className={`py-1.5 px-0.5 rounded-xl border-[1.5px] text-center transition-all cursor-pointer ${
                       isSelected
                         ? 'border-[#141413] bg-[#141413] text-white shadow-[2px_2px_0px_#C84B31]'
-                        : isRec
+                        : isBest
                         ? 'border-[#166534] bg-[#ECFDF3] text-[#141413]'
+                        : isClosestFallback
+                        ? 'border-dashed border-[#C84B31] bg-[#FEF2F2] text-[#141413]'
                         : 'border-[#141413]/30 bg-white text-[#141413] hover:border-[#141413]'
                     }`}
                   >

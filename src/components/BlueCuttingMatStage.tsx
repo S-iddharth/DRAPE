@@ -239,7 +239,11 @@ export const BlueCuttingMatStage: React.FC<BlueCuttingMatStageProps> = ({
           >
             {garment.sizes.map((sz) => {
               const isSelected = sz.size === selectedSize;
-              const isRec = sz.size === analysis.recommended_size;
+              const isBest =
+                analysis.bestSize !== null && sz.size === analysis.bestSize;
+              const isClosestFallback =
+                analysis.bestSize === null &&
+                sz.size === analysis.recommended_size;
               return (
                 <button
                   key={sz.size}
@@ -249,18 +253,29 @@ export const BlueCuttingMatStage: React.FC<BlueCuttingMatStageProps> = ({
                   className={`relative px-2.5 py-1 rounded-lg text-[10.5px] font-mono-tabular font-bold border transition-all cursor-pointer inline-flex items-center gap-1 ${
                     isSelected
                       ? 'bg-[#F5C542] text-[#141413] border-[#141413] shadow-[1.5px_1.5px_0px_#141413]'
-                      : isRec
+                      : isBest
                       ? 'bg-white/20 text-white border-[#F5C542]'
+                      : isClosestFallback
+                      ? 'bg-white/15 text-white border-dashed border-[#FF6B6B]'
                       : 'bg-white/10 text-white/85 border-white/25 hover:bg-white/20'
                   }`}
                 >
                   <span>{sz.size}</span>
-                  {isRec && (
+                  {isBest && (
                     <span
                       className={`w-1.5 h-1.5 rounded-full ${
                         isSelected ? 'bg-[#166534]' : 'bg-[#F5C542]'
                       }`}
                       title="Best Pick"
+                    />
+                  )}
+                  {isClosestFallback && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-[#FF6B6B]"
+                      title={
+                        analysis.recommended_verdict.closest_fallback_label ??
+                        'Closest (Still Too Tight)'
+                      }
                     />
                   )}
                 </button>
@@ -316,6 +331,7 @@ export const BlueCuttingMatStage: React.FC<BlueCuttingMatStageProps> = ({
           womenGarmentType={womenGarmentType}
           garment={garment}
           verdict={activeVerdict}
+          bestSize={analysis.bestSize}
           recommendedSize={analysis.recommended_size}
           unit={unit}
         />

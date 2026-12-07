@@ -278,18 +278,144 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
     wProportion,
   ]);
 
+  // ============================================================================
+  // PHYSIOLOGICAL SANITY BOUNDS VALIDATION (Prevent Garbage Math)
+  // - Height: 120–220 cm (47–87 in)
+  // - Chest / Bust / Waist / Hip: 55–180 cm (22–71 in)
+  // - Shoulder: 30–65 cm (12–26 in)
+  // ============================================================================
+  const passportValidationErrors = useMemo(() => {
+    const errors: { field: string; message: string }[] = [];
+    const circRangeLabel = unit === 'in' ? '22–71 in' : '55–180 cm';
+    const shoulderRangeLabel = unit === 'in' ? '12–26 in' : '30–65 cm';
+    const heightRangeLabel = '120–220 cm';
+
+    const checkCircumference = (
+      field: string,
+      valCm: number,
+      rawDisplayVal?: number
+    ) => {
+      const disp =
+        rawDisplayVal !== undefined
+          ? rawDisplayVal
+          : convertCmToUnit(valCm, unit);
+      const isOut =
+        unit === 'in' ? disp < 22 || disp > 71 : valCm < 55 || valCm > 180;
+      if (isOut) {
+        errors.push({
+          field,
+          message: `${field}: Check units — ${disp} ${unit} is outside human range (${circRangeLabel})`,
+        });
+      }
+    };
+
+    const checkGarmentWidthOrCirc = (
+      field: string,
+      fullCm: number,
+      mode: 'half' | 'full'
+    ) => {
+      const disp = convertCmToUnit(
+        mode === 'half' ? fullCm / 2 : fullCm,
+        unit
+      );
+      if (mode === 'full') {
+        checkCircumference(field, fullCm, disp);
+      } else {
+        // In Laid Flat (Half) mode, valid half-width is 27.5–90 cm (11–35.5 in), corresponding to 55–180 cm full circumference
+        const isOut =
+          unit === 'in'
+            ? disp < 11 || disp > 35.5
+            : fullCm < 55 || fullCm > 180;
+        if (isOut) {
+          errors.push({
+            field,
+            message: `${field}: Check units — ${disp} ${unit} is outside human range (${circRangeLabel})`,
+          });
+        }
+      }
+    };
+
+    const checkShoulder = (field: string, valCm: number) => {
+      const disp = convertCmToUnit(valCm, unit);
+      const isOut =
+        unit === 'in' ? disp < 12 || disp > 26 : valCm < 30 || valCm > 65;
+      if (isOut) {
+        errors.push({
+          field,
+          message: `${field}: Check units — ${disp} ${unit} is outside human range (${shoulderRangeLabel})`,
+        });
+      }
+    };
+
+    const checkHeight = (field: string, hCm: number) => {
+      if (hCm < 120 || hCm > 220) {
+        errors.push({
+          field,
+          message: `${field}: Check units — ${hCm} cm is outside human range (${heightRangeLabel})`,
+        });
+      }
+    };
+
+    if (fitMode === 'womens') {
+      checkHeight('Height', wHeightCm);
+      if (womenActiveTab === 'tier2') {
+        if (womenTier2SubMode === 'body_tape') {
+          checkCircumference('Bust', wTapeBustCm);
+          checkCircumference('Waist', wTapeWaistCm);
+          checkCircumference('Hip', wTapeHipCm);
+        } else {
+          checkGarmentWidthOrCirc('Bust', wFavFullBustCm, wFavMeasureMode);
+          checkGarmentWidthOrCirc('Waist', wFavFullWaistCm, wFavMeasureMode);
+          checkGarmentWidthOrCirc('Hip', wFavFullHipCm, wFavMeasureMode);
+        }
+      }
+    } else {
+      checkHeight('Height', heightCm);
+      if (activeTab === 'best_shirt') {
+        checkGarmentWidthOrCirc('Chest', favFullChestCm, favChestMode);
+        checkShoulder('Shoulder', favShoulderCm);
+      }
+    }
+
+    return errors;
+  }, [
+    fitMode,
+    unit,
+    wHeightCm,
+    womenActiveTab,
+    womenTier2SubMode,
+    wTapeBustCm,
+    wTapeWaistCm,
+    wTapeHipCm,
+    wFavFullBustCm,
+    wFavFullWaistCm,
+    wFavFullHipCm,
+    wFavMeasureMode,
+    heightCm,
+    activeTab,
+    favFullChestCm,
+    favChestMode,
+    favShoulderCm,
+  ]);
+
+  const hasValidationErrors = passportValidationErrors.length > 0;
+
   const handleSave = () => {
+    if (hasValidationErrors) {
+      return;
+    }
+
     if (fitMode === 'womens') {
       const nextFit =
         womenActiveTab === 'tier2' && womenTier2SubMode === 'favorite_garment'
           ? wFavFitStyle
           : wDefaultFitStyle;
       const updatedWomen: WomenBodyProfile = {
-        heightCm: wHeightCm,
-        bustCm: Math.min(140, Math.max(70, liveWomenBioData.bustCm)),
-        waistCm: Math.min(130, Math.max(54, liveWomenBioData.waistCm)),
-        hipCm: Math.min(150, Math.max(76, liveWomenBioData.hipCm)),
-        shoulderCm: liveWomenBioData.shoulderCm,
+        heightCm: Math.min(220, Math.max(120, wHeightCm)),
+        bustCm: Math.min(180, Math.max(55, liveWomenBioData.bustCm)),
+        waistCm: Math.min(180, Math.max(55, liveWomenBioData.waistCm)),
+        hipCm: Math.min(180, Math.max(55, liveWomenBioData.hipCm)),
+        shoulderCm: Math.min(65, Math.max(30, liveWomenBioData.shoulderCm)),
         tier: liveWomenBioData.tier,
         indianSizeLabel: wIndianSize,
         bodyProportion: wProportion,
@@ -308,14 +434,14 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
       ...passport,
       tier: liveBioData.tier,
       accuracy_pct: liveBioData.accuracy_pct,
-      height_cm: heightCm,
+      height_cm: Math.min(220, Math.max(120, heightCm)),
       weight_kg: weightKg,
       torso_build: torsoBuild,
       default_preference: nextPreference,
-      chest_cm: Math.min(145, Math.max(75, liveBioData.chest_cm)),
-      shoulder_cm: Math.min(60, Math.max(36, liveBioData.shoulder_cm)),
-      arm_length_cm: Math.min(78, Math.max(48, liveBioData.arm_length_cm)),
-      torso_length_cm: Math.min(82, Math.max(52, liveBioData.torso_length_cm)),
+      chest_cm: Math.min(180, Math.max(55, liveBioData.chest_cm)),
+      shoulder_cm: Math.min(65, Math.max(30, liveBioData.shoulder_cm)),
+      arm_length_cm: Math.min(88, Math.max(40, liveBioData.arm_length_cm)),
+      torso_length_cm: Math.min(92, Math.max(42, liveBioData.torso_length_cm)),
       calibrated_from_garment_label:
         activeTab === 'best_shirt'
           ? `Favorite ${favGarmentType === 'shirt' ? 'Shirt' : 'T-Shirt'}`
@@ -1228,19 +1354,11 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                                 <input
                                   id="womens-tape-height"
                                   type="number"
-                                  min={140}
-                                  max={195}
+                                  min={120}
+                                  max={220}
                                   value={wHeightCm}
                                   onChange={(e) =>
-                                    setWHeightCm(
-                                      Math.min(
-                                        195,
-                                        Math.max(
-                                          140,
-                                          Number(e.target.value) || 162
-                                        )
-                                      )
-                                    )
+                                    setWHeightCm(Number(e.target.value) || 0)
                                   }
                                   className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2.5 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
                                 />
@@ -1458,19 +1576,11 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                                 <input
                                   id="w-fav-height"
                                   type="number"
-                                  min={140}
-                                  max={195}
+                                  min={120}
+                                  max={220}
                                   value={wHeightCm}
                                   onChange={(e) =>
-                                    setWHeightCm(
-                                      Math.min(
-                                        195,
-                                        Math.max(
-                                          140,
-                                          Number(e.target.value) || 162
-                                        )
-                                      )
-                                    )
+                                    setWHeightCm(Number(e.target.value) || 0)
                                   }
                                   className="w-full border border-[#141413] rounded bg-white px-1.5 py-1 text-xs font-mono-tabular font-bold"
                                 />
@@ -1943,16 +2053,11 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                             <input
                               id="passport-tier2-height"
                               type="number"
-                              min={145}
-                              max={215}
+                              min={120}
+                              max={220}
                               value={heightCm}
                               onChange={(e) =>
-                                setHeightCm(
-                                  Math.min(
-                                    215,
-                                    Math.max(145, Number(e.target.value) || 175)
-                                  )
-                                )
+                                setHeightCm(Number(e.target.value) || 0)
                               }
                               className="w-full border-[1.5px] border-[#141413] rounded-lg bg-white px-2 py-1 text-sm font-mono-tabular font-bold text-[#141413]"
                             />
@@ -2080,6 +2185,24 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
                   </>
                 )}
 
+                {/* Inline Physiological Bounds Warning Box (Tailor Red #C84B31) */}
+                {hasValidationErrors && (
+                  <div
+                    role="alert"
+                    data-testid="passport-validation-error"
+                    className="rounded-xl border-[1.5px] border-[#C84B31] bg-[#FEF2F2] px-3 py-2 text-[#C84B31] space-y-1 shadow-[2px_2px_0px_#C84B31]"
+                  >
+                    {passportValidationErrors.map((err) => (
+                      <p
+                        key={err.field}
+                        className="text-[11px] font-mono-tabular font-bold leading-snug"
+                      >
+                        {err.message}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
                 {/* Official Passport Machine-Readable Zone (MRZ) Strip at Bottom of Open Page */}
                 <div
                   className="mt-2 pt-2 border-t-[1.5px] border-dashed border-[#1E4E5F]/40 bg-white/80 rounded-lg px-2.5 py-1.5 font-mono-tabular text-[9.5px] leading-tight tracking-[0.12em] text-[#1E293B] select-all overflow-hidden"
@@ -2095,10 +2218,17 @@ export const PassportScreen: React.FC<PassportScreenProps> = ({
             <button
               type="button"
               onClick={handleSave}
+              disabled={hasValidationErrors}
               data-testid="save-stamp-passport-cta"
-              className="w-full py-3 px-6 rounded-full bg-[#F5C542] text-[#141413] border-[1.5px] border-[#141413] font-serif-editorial font-bold text-sm tracking-wide shadow-[3px_3px_0px_#141413] hover:translate-y-[-1px] active:translate-y-[1px] transition-all cursor-pointer"
+              className={`w-full py-3 px-6 rounded-full border-[1.5px] border-[#141413] font-serif-editorial font-bold text-sm tracking-wide transition-all ${
+                hasValidationErrors
+                  ? 'bg-[#E4DFD3] text-[#141413]/50 cursor-not-allowed opacity-75'
+                  : 'bg-[#F5C542] text-[#141413] shadow-[3px_3px_0px_#141413] hover:translate-y-[-1px] active:translate-y-[1px] cursor-pointer'
+              }`}
             >
-              Save &amp; Stamp Passport
+              {hasValidationErrors
+                ? 'Fix Out-of-Range Measurements to Save'
+                : 'Save & Stamp Passport'}
             </button>
           </div>
         )}

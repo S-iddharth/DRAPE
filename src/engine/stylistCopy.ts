@@ -45,8 +45,9 @@ export function getDrapeVisualTag(effectiveChestEaseCm: number): DrapeVisualTag 
 }
 
 /**
- * Classifies a size into a truthful 1-2 word status tag for the XS-XXL buttons:
- * 'Best Pick' | 'Alt Look' | 'Snug' | 'Too Small' | 'Too Huge'
+ * Classifies a size into a truthful 1-2 word status tag for the XS-XXL buttons
+ * strictly from THAT size's own actual ease deltas (never index-based!):
+ * 'Best Pick' | 'Alt Look' | 'Snug' | 'Loose' | 'Too Tight' | 'Too Small' | 'Too Huge'
  */
 export function classifySizeStatusTag(
   verdict: Pick<
@@ -57,7 +58,7 @@ export function classifySizeStatusTag(
     | 'shoulder_drop_per_side_cm'
     | 'sleeve_delta_cm'
   >,
-  isRecommended: boolean,
+  isBestPick: boolean,
   category: GarmentCategory,
   fabricProfile: FabricProfile
 ): SizeStatusTag {
@@ -68,33 +69,37 @@ export function classifySizeStatusTag(
   const [easeMin, easeMax] = verdict.target_ease_range_cm;
   const ease = verdict.effective_chest_ease_cm;
 
-  // Check if physically unwearably tight
-  const isPhysicallyTooSmall =
+  // 1. Hard tight veto: physically unwearably tight
+  const isPhysicallyTooTight =
     ease <= physicalTightLimit ||
     verdict.shoulder_drop_per_side_cm < -1.2 ||
     (category === 'shirt' && verdict.sleeve_delta_cm < -3.5);
 
-  if (isPhysicallyTooSmall && !isRecommended) {
-    return 'Too Small';
+  if (isPhysicallyTooTight) {
+    return 'Too Tight';
   }
 
-  // Check if excessively oversized / drowning
+  // 2. Hard oversize veto: excessively oversized / drowning
   const isExcessivelyHuge =
     ease > easeMax + 5.5 ||
     (ease > 25.0 && verdict.shoulder_drop_per_side_cm > 5.8);
 
-  if (isExcessivelyHuge && !isRecommended) {
+  if (isExcessivelyHuge) {
     return 'Too Huge';
   }
 
-  if (isRecommended) {
-    if (ease <= 0) return 'Too Small';
+  // 3. Best Pick (only when non-vetoed and selected as lowest rawError)
+  if (isBestPick) {
     return 'Best Pick';
   }
 
-  // Wearable non-recommended size: distinguish between 'Snug' and 'Alt Look'
-  if (ease < easeMin - 2.5 || ease <= 7.5) {
+  // 4. Wearable non-best size: classify strictly from its own ease vs target [easeMin, easeMax]
+  if (ease < easeMin) {
     return 'Snug';
+  }
+
+  if (ease > easeMax) {
+    return 'Loose';
   }
 
   return 'Alt Look';
@@ -105,12 +110,20 @@ export function classifySizeStatusTag(
  */
 export function getQualitativeTierBadge(
   statusTag: SizeStatusTag,
-  targetPreference: FitPreference
+  targetPreference: FitPreference,
+  isOutOfRange = false
 ): string {
+  if (isOutOfRange) {
+    return 'OUT OF RANGE';
+  }
   if (statusTag === 'Best Pick') {
     return `IDEAL ${targetPreference.toUpperCase()} FIT`;
   }
-  if (statusTag === 'Alt Look' || statusTag === 'Snug') {
+  if (
+    statusTag === 'Alt Look' ||
+    statusTag === 'Snug' ||
+    statusTag === 'Loose'
+  ) {
     return 'ALTERNATIVE LOOK';
   }
   return 'HARD PASS';
@@ -133,6 +146,49 @@ export function generateStylistVerdictCopy(
   const pref = activeVerdict.target_preference;
   const tag = activeVerdict.size_status_tag;
   const ease = activeVerdict.effective_chest_ease_cm;
+  const [easeMin, easeMax] = activeVerdict.target_ease_range_cm;
+
+  // 0. OUT OF RANGE: ZERO sizes in this chart pass hard tight/oversize vetoes
+  if (analysis.bestSize === null) {
+    const heroActionHeading = 'NO SIZE FITS THIS CHART';
+    const closestV = analysis.recommended_verdict;
+    const cEase = closestV.effective_chest_ease_cm;
+    const [cMin, cMax] = closestV.target_ease_range_cm;
+
+    if (
+      cEase < cMin ||
+      closestV.shoulder_drop_per_side_cm < -1.2 ||
+      (category === 'shirt' && closestV.sleeve_delta_cm < -3.5)
+    ) {
+      if (
+        cEase >= cMin &&
+        closestV.shoulder_drop_per_side_cm < -1.2
+      ) {
+        const shDeficit = Math.max(
+          1,
+          Math.round(Math.abs(closestV.shoulder_delta_cm))
+        );
+        return {
+          heroActionHeading,
+          stylistNote: `Even ${closestV.size} is ${shDeficit} cm too narrow across the shoulders — this brand's size chart does not cover your measurement. Showing ${closestV.size} as Closest (Still Too Tight) so you can inspect the gap on the blueprint.`,
+        };
+      }
+      const chestDeficit =
+        cEase < 0
+          ? Math.round(Math.abs(cEase))
+          : Math.max(1, Math.round(cMin - cEase));
+      return {
+        heroActionHeading,
+        stylistNote: `Even ${closestV.size} is ${chestDeficit} cm too tight at the chest — this brand's size chart does not cover your measurement. Showing ${closestV.size} as Closest (Still Too Tight) so you can inspect the gap on the blueprint.`,
+      };
+    }
+
+    const chestExcess = Math.max(1, Math.round(cEase - cMax));
+    return {
+      heroActionHeading,
+      stylistNote: `Even ${closestV.size} is ${chestExcess} cm too wide at the chest — this brand's size chart runs too large for your measurement. Showing ${closestV.size} as Closest (Still Too Loose) on the blueprint.`,
+    };
+  }
 
   // 1. WHEN VIEWING THE BEST PICK
   if (tag === 'Best Pick') {
@@ -198,8 +254,8 @@ export function generateStylistVerdictCopy(
     };
   }
 
-  // 2. WHEN PHYSICALLY TOO SMALL ('Too Small') — Witty, light-hearted reality check with 4 deterministic variants
-  if (tag === 'Too Small') {
+  // 2. WHEN PHYSICALLY TOO SMALL / TOO TIGHT ('Too Tight' | 'Too Small')
+  if (tag === 'Too Tight' || tag === 'Too Small') {
     const heroActionHeading = `SKIP SIZE ${selectedSize}`;
 
     if (ease <= -1.0 || selectedSize === 'XS') {
@@ -229,7 +285,7 @@ export function generateStylistVerdictCopy(
     };
   }
 
-  // 3. WHEN EXCESSIVELY OVERSIZED / DROWNING ('Too Huge') — Witty, dry reality check
+  // 3. WHEN EXCESSIVELY OVERSIZED / DROWNING ('Too Huge')
   if (tag === 'Too Huge') {
     const heroActionHeading = `SKIP SIZE ${selectedSize}`;
 
@@ -246,29 +302,27 @@ export function generateStylistVerdictCopy(
     };
   }
 
-  // 4. WHEN VIEWING A WEARABLE ALTERNATIVE SIZE ('Alt Look' or 'Snug') — Authentic style fact / alternative look
+  // 4. WHEN VIEWING A WEARABLE ALTERNATIVE SIZE ('Alt Look' | 'Snug' | 'Loose')
   const heroActionHeading = `INSPECTING SIZE ${selectedSize}`;
-  const selectedIdx = SIZE_ORDER.indexOf(selectedSize);
-  const recIdx = SIZE_ORDER.indexOf(recSize);
 
   // Stepping down from Oversized into a clean Relaxed / Regular chest room (+8.5 to +15 cm)
-  if (pref === 'oversized' && selectedIdx < recIdx && ease >= 8.5) {
+  if (pref === 'oversized' && ease < easeMin && ease >= 8.5) {
     return {
       heroActionHeading,
       stylistNote: `Size ${selectedSize} trades full streetwear drop-shoulder volume for a cleaner, structured relaxed fit—great if you want a sharper profile or plan to layer under a jacket. Step up to Size ${recSize} if you want the full boxy drape.`,
     };
   }
 
-  // Stepping down into a close athletic / snug silhouette (+1.5 to +8.5 cm ease)
-  if (tag === 'Snug' || (selectedIdx < recIdx && ease < 8.5)) {
+  // Stepping down into a close athletic / snug silhouette
+  if (tag === 'Snug' || ease < easeMin) {
     return {
       heroActionHeading,
       stylistNote: `Size ${selectedSize} shifts into a close athletic fit across your chest—works if you want a defined frame, skip if you want airflow. For your target ${pref} silhouette, Size ${recSize} remains the #1 pick.`,
     };
   }
 
-  // Stepping up one size above Best Pick into a looser, streetwear-leaning drape
-  if (selectedIdx > recIdx) {
+  // Stepping up above target range into a looser, streetwear-leaning drape
+  if (tag === 'Loose' || ease > easeMax) {
     return {
       heroActionHeading,
       stylistNote: `Size ${selectedSize} dials up the volume into an extra-roomy, laid-back drape with a deeper shoulder drop—solid if you want an intentionally loose streetwear look, while Size ${recSize} keeps the cleaner ${pref} proportion.`,

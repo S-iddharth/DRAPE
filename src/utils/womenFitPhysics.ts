@@ -101,7 +101,7 @@ export function estimateWomenShoulderCm(
   bustCm: number
 ): number {
   const raw = heightCm * 0.175 + bustCm * 0.105;
-  return round1(clamp(raw, 33.5, 46.5));
+  return round1(clamp(raw, 30.0, 65.0));
 }
 
 /**
@@ -120,9 +120,9 @@ export function deriveWomenBodyFromTier1(
   const base = WOMEN_INDIAN_SIZE_BASELINES[indianSize];
   const mod = WOMEN_PROPORTION_MODIFIERS[proportion];
 
-  const bustCm = round1(clamp(base.bustCm + mod.bustDeltaCm, 70, 140));
-  const waistCm = round1(clamp(base.waistCm + mod.waistDeltaCm, 54, 130));
-  const hipCm = round1(clamp(base.hipCm + mod.hipDeltaCm, 76, 150));
+  const bustCm = round1(clamp(base.bustCm + mod.bustDeltaCm, 55, 180));
+  const waistCm = round1(clamp(base.waistCm + mod.waistDeltaCm, 55, 180));
+  const hipCm = round1(clamp(base.hipCm + mod.hipDeltaCm, 55, 180));
   const shoulderCm = estimateWomenShoulderCm(heightCm, bustCm);
 
   return {
@@ -173,8 +173,8 @@ export function calibrateWomenBodyFromFavoriteGarment(params: {
   };
 
   const ease = easeByStyle[params.howItFits];
-  const bustCm = round1(clamp(fullBust - ease.bustEase, 70, 140));
-  const waistCm = round1(clamp(fullWaist - ease.waistEase, 54, 130));
+  const bustCm = round1(clamp(fullBust - ease.bustEase, 55, 180));
+  const waistCm = round1(clamp(fullWaist - ease.waistEase, 55, 180));
 
   // If the favorite garment was an A-line kurti or top and hip wasn't explicitly measured cleanly,
   // ensure hip stays anatomically consistent
@@ -182,11 +182,11 @@ export function calibrateWomenBodyFromFavoriteGarment(params: {
     params.garmentType === 'aline_kurti' && fullHip - fullBust > 16
       ? bustCm + 8
       : fullHip - ease.hipEase;
-  const hipCm = round1(clamp(rawBodyHip, 76, 150));
+  const hipCm = round1(clamp(rawBodyHip, 55, 180));
 
   const shoulderCm =
     params.garmentShoulderCm && params.garmentShoulderCm > 0
-      ? round1(clamp(params.garmentShoulderCm - ease.shoulderEase, 33.5, 46.5))
+      ? round1(clamp(params.garmentShoulderCm - ease.shoulderEase, 30.0, 65.0))
       : estimateWomenShoulderCm(params.heightCm, bustCm);
 
   return {
@@ -654,15 +654,23 @@ export function analyzeWomenGarmentFit(
 
     const distanceFromIdealBust = Math.abs(deltaBustCm - bustMid) * 1.8;
     const distanceFromIdealWaist = Math.abs(deltaWaistCm - waistMid) * 0.9;
+    const distanceFromIdealHip =
+      womenGarmentType === 'straight_kurti'
+        ? Math.abs(deltaHipCm - hipMid) * 1.6
+        : 0;
 
-    const totalPenalty =
+    // Unclamped raw fit error (never clamped to 0!)
+    const rawError = round1(
       bustPenalty +
-      waistPenalty +
-      hipPenalty +
-      distanceFromIdealBust +
-      distanceFromIdealWaist;
+        waistPenalty +
+        hipPenalty +
+        distanceFromIdealBust +
+        distanceFromIdealWaist +
+        distanceFromIdealHip
+    );
 
-    const matchScore = Math.round(clamp(98 - totalPenalty, 12, 98));
+    // Keep match_score unclamped in rank differentiation so ties never happen
+    const matchScore = Math.round((1000 - rawError) * 10) / 10;
 
     const bustMeter: FitMeterReading = {
       id: 'bust_shoulder',
@@ -709,6 +717,13 @@ export function analyzeWomenGarmentFit(
       deltaBustCm < bands.bustVetoMin ||
       deltaWaistCm < bands.waistVetoMin ||
       (womenGarmentType === 'straight_kurti' && deltaHipCm < bands.hipVetoMin);
+
+    const hasOversizeVeto =
+      deltaBustCm > bands.bustRange[1] + 5.5 ||
+      (womenGarmentType === 'straight_kurti' &&
+        deltaHipCm > bands.hipRange[1] + 6.5);
+
+    const isVetoed = hasTightVeto || hasOversizeVeto;
 
     const isPhysicallyTight =
       deltaBustCm <= 1.5 ||
@@ -806,7 +821,9 @@ export function analyzeWomenGarmentFit(
       },
       target_preference: mappedPref,
       match_score: matchScore,
-      overall_tone: hasTightVeto
+      raw_error: rawError,
+      is_vetoed: isVetoed,
+      overall_tone: isVetoed
         ? 'critical'
         : bustTone === 'warning' ||
           waistTone === 'warning' ||
@@ -858,74 +875,119 @@ export function analyzeWomenGarmentFit(
 
     return {
       verdict: baseVerdict,
+      rawError,
+      isVetoed,
       hasTightVeto,
+      hasOversizeVeto,
     };
   });
 
-  // Sort by match_score descending to find recommended size
-  const sorted = [...evaluated].sort(
-    (a, b) => b.verdict.match_score - a.verdict.match_score
+  // 1. First consider ONLY non-vetoed sizes and pick the one with the lowest unclamped rawError
+  const nonVetoed = evaluated
+    .filter((item) => !item.isVetoed)
+    .sort((a, b) => a.rawError - b.rawError);
+
+  const sortedAllByRawError = [...evaluated].sort(
+    (a, b) => a.rawError - b.rawError
   );
-  const recommendedSize = sorted[0].verdict.size;
+
+  const bestSize: SizeLabel | null =
+    nonVetoed.length > 0 ? nonVetoed[0].verdict.size : null;
+
+  // Closest physical size (used as active selection fallback when bestSize === null)
+  const closestFallbackItem = sortedAllByRawError[0];
+  const recommendedSize: SizeLabel =
+    bestSize ?? closestFallbackItem.verdict.size;
+
+  // Suppress split-size advice when zero sizes in the chart fit the user
+  if (bestSize === null) {
+    splitSizeAdvice = null;
+  }
 
   const verdictsBySize = {} as Record<SizeLabel, FitVerdict>;
   const rankedVerdicts: FitVerdict[] = [];
 
   for (const item of evaluated) {
     const v = item.verdict;
-    const isBest = v.size === recommendedSize;
+    const d = v.women_detail!;
+    const isBest = bestSize !== null && v.size === bestSize;
+    const isClosestFallback =
+      bestSize === null && v.size === closestFallbackItem.verdict.size;
 
-    let statusTag: SizeStatusTag = 'Alt Look';
-    let tierBadge = `IDEAL ${fitStyle.toUpperCase()} FIT`;
-    let overallTone: FitStatusTone = v.overall_tone;
+    // Strict physics-based pill label computed ONLY from THIS size's own actual ease deltas
+    // (NEVER label a size 'Too Huge' just because sizeIndex > bestIndex!)
+    let statusTag: SizeStatusTag;
+    let tierBadge: string;
+    let overallTone: FitStatusTone;
 
-    if (isBest) {
-      statusTag = 'Best Pick';
-      overallTone = item.hasTightVeto ? 'warning' : 'ideal';
-      tierBadge = `IDEAL ${fitStyle.toUpperCase()} FIT`;
-    } else if (item.hasTightVeto) {
-      statusTag =
-        v.women_detail!.deltaBustCm <= 1.5 ||
-        (womenGarmentType === 'straight_kurti' &&
-          v.women_detail!.deltaHipCm <= 1.5)
-          ? 'Too Small'
-          : 'Snug';
-      overallTone = statusTag === 'Too Small' ? 'critical' : 'warning';
-      tierBadge = statusTag === 'Too Small' ? 'HARD PASS' : 'ALTERNATIVE LOOK';
-    } else if (
-      v.women_detail!.deltaBustCm >
-      v.women_detail!.targetBustEaseRangeCm[1] + 5.0
-    ) {
+    const isBelowIdealMin =
+      d.deltaBustCm < bands.bustRange[0] ||
+      d.deltaWaistCm < bands.waistRange[0] ||
+      (womenGarmentType === 'straight_kurti' &&
+        d.deltaHipCm < bands.hipRange[0]);
+
+    const isAboveIdealMax =
+      d.deltaBustCm > bands.bustRange[1] ||
+      (womenGarmentType === 'straight_kurti' &&
+        d.deltaHipCm > bands.hipRange[1]);
+
+    if (item.hasTightVeto) {
+      statusTag = 'Too Tight';
+      overallTone = 'critical';
+      tierBadge = bestSize === null ? 'OUT OF RANGE' : 'HARD PASS';
+    } else if (item.hasOversizeVeto) {
       statusTag = 'Too Huge';
       overallTone = 'critical';
-      tierBadge = 'HARD PASS';
-    } else if (
-      v.women_detail!.deltaBustCm < v.women_detail!.targetBustEaseRangeCm[0]
-    ) {
+      tierBadge = bestSize === null ? 'OUT OF RANGE' : 'HARD PASS';
+    } else if (isBest) {
+      statusTag = 'Best Pick';
+      overallTone = 'ideal';
+      tierBadge = `IDEAL ${fitStyle.toUpperCase()} FIT`;
+    } else if (isBelowIdealMin) {
       statusTag = 'Snug';
       overallTone = 'warning';
-      tierBadge = 'ALTERNATIVE LOOK';
+      tierBadge = bestSize === null ? 'OUT OF RANGE' : 'ALTERNATIVE LOOK';
+    } else if (isAboveIdealMax) {
+      statusTag = 'Loose';
+      overallTone = 'warning';
+      tierBadge = bestSize === null ? 'OUT OF RANGE' : 'ALTERNATIVE LOOK';
     } else {
       statusTag = 'Alt Look';
       overallTone = 'warning';
-      tierBadge = 'ALTERNATIVE LOOK';
+      tierBadge = bestSize === null ? 'OUT OF RANGE' : 'ALTERNATIVE LOOK';
     }
+
+    const closestFallbackLabel:
+      | 'Closest (Still Too Tight)'
+      | 'Closest (Still Too Loose)'
+      | undefined = isClosestFallback
+      ? item.hasTightVeto
+        ? 'Closest (Still Too Tight)'
+        : 'Closest (Still Too Loose)'
+      : undefined;
 
     const { heroHeading, stylistNote } = buildWomenStylistCopy({
       verdict: v,
       statusTag,
+      bestSize,
+      closestFallbackVerdict: closestFallbackItem.verdict,
+      closestFallbackHasTightVeto: closestFallbackItem.hasTightVeto,
       recommendedSize,
       womenGarmentType,
       fitStyle,
-      bestBustSize,
-      bestHipSize,
+      bands,
     });
 
     const finalized: FitVerdict = {
       ...v,
+      verdict_headline:
+        bestSize === null ? 'NO SIZE FITS THIS CHART' : v.verdict_headline,
       size_status_tag: statusTag,
       qualitative_tier_badge: tierBadge,
       overall_tone: overallTone,
+      verdict_subline: closestFallbackLabel ?? v.verdict_subline,
+      is_closest_fallback: isClosestFallback,
+      closest_fallback_label: closestFallbackLabel,
       women_hero_heading: heroHeading,
       women_stylist_note: stylistNote,
     };
@@ -934,9 +996,12 @@ export function analyzeWomenGarmentFit(
     rankedVerdicts.push(finalized);
   }
 
-  rankedVerdicts.sort((a, b) => b.match_score - a.match_score);
+  rankedVerdicts.sort(
+    (a, b) => (a.raw_error ?? 0) - (b.raw_error ?? 0)
+  );
 
   return {
+    bestSize,
     recommended_size: recommendedSize,
     recommended_verdict: verdictsBySize[recommendedSize],
     ranked_verdicts: rankedVerdicts,
@@ -950,18 +1015,31 @@ export function analyzeWomenGarmentFit(
 function buildWomenStylistCopy(params: {
   verdict: FitVerdict;
   statusTag: SizeStatusTag;
+  bestSize: SizeLabel | null;
+  closestFallbackVerdict: FitVerdict;
+  closestFallbackHasTightVeto: boolean;
   recommendedSize: SizeLabel;
   womenGarmentType: WomenGarmentType;
   fitStyle: WomenFitStyle;
-  bestBustSize: SizeLabel;
-  bestHipSize: SizeLabel;
+  bands: {
+    bustRange: [number, number];
+    bustVetoMin: number;
+    waistRange: [number, number];
+    waistVetoMin: number;
+    hipRange: [number, number];
+    hipVetoMin: number;
+  };
 }): { heroHeading: string; stylistNote: string } {
   const {
     verdict,
     statusTag,
+    bestSize,
+    closestFallbackVerdict,
+    closestFallbackHasTightVeto,
     recommendedSize,
     womenGarmentType,
     fitStyle,
+    bands,
   } = params;
   const d = verdict.women_detail!;
   const cutName =
@@ -970,6 +1048,62 @@ function buildWomenStylistCopy(params: {
       : womenGarmentType === 'aline_kurti'
       ? 'A-line kurti'
       : 'top';
+
+  // OUT OF RANGE: ZERO sizes in this chart pass hard tight/oversize vetoes
+  if (bestSize === null) {
+    const heroHeading = 'NO SIZE FITS THIS CHART';
+    const cd = closestFallbackVerdict.women_detail!;
+    const cSize = closestFallbackVerdict.size;
+
+    if (closestFallbackHasTightVeto) {
+      // Identify the primary tight bottleneck on the largest/closest size
+      const bustDeficit =
+        cd.deltaBustCm < 0
+          ? Math.round(Math.abs(cd.deltaBustCm))
+          : Math.max(1, Math.round(bands.bustRange[0] - cd.deltaBustCm));
+      const waistDeficit =
+        cd.deltaWaistCm < 0
+          ? Math.round(Math.abs(cd.deltaWaistCm))
+          : Math.max(1, Math.round(bands.waistRange[0] - cd.deltaWaistCm));
+      const hipDeficit =
+        womenGarmentType === 'straight_kurti'
+          ? cd.deltaHipCm < 0
+            ? Math.round(Math.abs(cd.deltaHipCm))
+            : Math.max(1, Math.round(bands.hipRange[0] - cd.deltaHipCm))
+          : 0;
+
+      let bottleneckZone = 'bust';
+      let bottleneckCm = bustDeficit;
+      if (
+        womenGarmentType === 'straight_kurti' &&
+        cd.deltaHipCm < bands.hipVetoMin &&
+        hipDeficit > bottleneckCm
+      ) {
+        bottleneckZone = 'hip';
+        bottleneckCm = hipDeficit;
+      } else if (
+        cd.deltaWaistCm < bands.waistVetoMin &&
+        waistDeficit > bottleneckCm
+      ) {
+        bottleneckZone = 'waist';
+        bottleneckCm = waistDeficit;
+      }
+
+      return {
+        heroHeading,
+        stylistNote: `Even ${cSize} is ${bottleneckCm} cm too tight at the ${bottleneckZone} — this brand's size chart does not cover your measurement. Showing ${cSize} as Closest (Still Too Tight) so you can inspect the gap on the blueprint.`,
+      };
+    }
+
+    const excessBustCm = Math.max(
+      1,
+      Math.round(cd.deltaBustCm - bands.bustRange[1])
+    );
+    return {
+      heroHeading,
+      stylistNote: `Even ${cSize} is ${excessBustCm} cm too wide at the bust — this brand's size chart runs too large for your measurement. Showing ${cSize} as Closest (Still Too Loose) on the blueprint.`,
+    };
+  }
 
   if (statusTag === 'Best Pick') {
     const heroHeading = `BUY SIZE ${verdict.size}`;
@@ -993,9 +1127,13 @@ function buildWomenStylistCopy(params: {
     };
   }
 
-  if (statusTag === 'Too Small' || statusTag === 'Snug') {
+  if (
+    statusTag === 'Too Tight' ||
+    statusTag === 'Too Small' ||
+    statusTag === 'Snug'
+  ) {
     const heroHeading =
-      statusTag === 'Too Small'
+      statusTag === 'Too Tight' || statusTag === 'Too Small'
         ? `SKIP SIZE ${verdict.size} — TOO TIGHT`
         : `SIZE ${verdict.size} IS SNUG`;
     const tightZone =

@@ -56,6 +56,8 @@ const STATUS_TAG_TONE: Record<SizeStatusTag, FitStatusTone> = {
   'Best Pick': 'ideal',
   'Alt Look': 'warning',
   Snug: 'warning',
+  Loose: 'warning',
+  'Too Tight': 'critical',
   'Too Small': 'critical',
   'Too Huge': 'critical',
 };

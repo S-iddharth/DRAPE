@@ -76,6 +76,8 @@ export type SizeStatusTag =
   | 'Best Pick'
   | 'Alt Look'
   | 'Snug'
+  | 'Loose'
+  | 'Too Tight'
   | 'Too Small'
   | 'Too Huge';
 
@@ -250,9 +252,20 @@ export interface FitVerdict {
   women_detail?: WomenZoneMathDetail;
   women_stylist_note?: string;
   women_hero_heading?: string;
+  /** Unclamped raw fit error (distance from ideal ease) used for deterministic ranking */
+  raw_error?: number;
+  /** True if any required zone fails a hard tight veto or extreme-oversize veto */
+  is_vetoed?: boolean;
+  /** True when zero sizes pass and this size is the closest physical fallback */
+  is_closest_fallback?: boolean;
+  closest_fallback_label?:
+    | 'Closest (Still Too Tight)'
+    | 'Closest (Still Too Loose)';
 }
 
 export interface GarmentFitAnalysis {
+  /** Null when zero sizes in the chart pass hard tight/oversize vetoes */
+  bestSize?: SizeLabel | null;
   recommended_size: SizeLabel;
   recommended_verdict: FitVerdict;
   ranked_verdicts: FitVerdict[];

@@ -54,6 +54,7 @@ interface DrapeBlueprintProps {
   womenGarmentType?: WomenGarmentType;
   garment: Pick<GarmentSKU, 'category' | 'sleeve_style' | 'women_garment_type'>;
   verdict: FitVerdict;
+  bestSize?: string | null;
   recommendedSize: string;
   unit?: MeasurementUnit;
 }
@@ -78,6 +79,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
   womenGarmentType,
   garment,
   verdict,
+  bestSize,
   recommendedSize,
   unit = 'cm',
 }) => {
@@ -91,18 +93,18 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
   // ============================================================================
   // 1. HEIGHT-NORMALIZED FULL-BODY VERTICAL COORDINATE SYSTEM
   // ============================================================================
-  // SVG coordinate space: 0..380 wide, 0..385 tall
+  // SVG coordinate space: 0..360 wide, 8..372 tall (or dynamically cropped for short tops/tees)
   // Far-left margin (x = 8..72) is reserved strictly for datum labels so they NEVER collide with sleeves or wrists.
-  const cx = 212;
-  const sideCenterX = 206;
+  const cx = 208;
+  const sideCenterX = 164;
   const neckY = 34;
   // fullHeightScalePx maps 1.00 * userHeightCm from HPS (neckY)
   const fullHeightScalePx = 410;
 
   const userHeightCm =
     isWomens && womenProfile
-      ? Math.max(142, womenProfile.heightCm)
-      : Math.max(148, passport.height_cm);
+      ? Math.max(120, Math.min(220, womenProfile.heightCm))
+      : Math.max(120, Math.min(220, passport.height_cm));
 
   // Anatomical vertical landmarks as exact height-normalized ratios from HPS (neckY)
   const shoulderY = neckY + 0.039 * fullHeightScalePx; // ~50
@@ -120,27 +122,57 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
   // ============================================================================
   const pxPerCm = 2.05;
 
-  // Body circumferences
-  const bodyChestBustCm =
-    isWomens && womenProfile ? womenProfile.bustCm : passport.chest_cm;
-  const bodyWaistCm =
-    isWomens && womenProfile ? womenProfile.waistCm : passport.chest_cm * 0.84;
-  const bodyHipCm =
-    isWomens && womenProfile ? womenProfile.hipCm : passport.chest_cm * 0.96;
-  const bodyShoulderCm =
-    isWomens && womenProfile
-      ? womenProfile.shoulderCm ??
-        Math.round((34 + (womenProfile.bustCm - 81) * 0.18) * 10) / 10
-      : passport.shoulder_cm;
+  // Body circumferences (clamped to physiological bounds 55..180 cm)
+  const bodyChestBustCm = Math.min(
+    180,
+    Math.max(
+      55,
+      isWomens && womenProfile ? womenProfile.bustCm : passport.chest_cm
+    )
+  );
+  const bodyWaistCm = Math.min(
+    180,
+    Math.max(
+      55,
+      isWomens && womenProfile ? womenProfile.waistCm : passport.chest_cm * 0.84
+    )
+  );
+  const bodyHipCm = Math.min(
+    180,
+    Math.max(
+      55,
+      isWomens && womenProfile ? womenProfile.hipCm : passport.chest_cm * 0.96
+    )
+  );
+  const bodyShoulderCm = Math.min(
+    65,
+    Math.max(
+      30,
+      isWomens && womenProfile
+        ? womenProfile.shoulderCm ??
+            Math.round((34 + (womenProfile.bustCm - 81) * 0.18) * 10) / 10
+        : passport.shoulder_cm
+    )
+  );
 
-  // Convert circumferences to front/back half-widths in SVG px
-  const uBustChestHalfW = ((bodyChestBustCm / Math.PI) * 1.12 * pxPerCm) / 2;
-  const uWaistHalfW = ((bodyWaistCm / Math.PI) * 1.1 * pxPerCm) / 2;
+  // Convert circumferences to front/back half-widths in SVG px (clamped inside safe canvas zone)
+  const clampFrontHalfW = (val: number) => Math.min(68, Math.max(20, val));
+  const uBustChestHalfW = clampFrontHalfW(
+    ((bodyChestBustCm / Math.PI) * 1.12 * pxPerCm) / 2
+  );
+  const uWaistHalfW = clampFrontHalfW(
+    ((bodyWaistCm / Math.PI) * 1.1 * pxPerCm) / 2
+  );
+  const uHipHalfW = clampFrontHalfW(
+    ((bodyHipCm / Math.PI) * 1.14 * pxPerCm) / 2
+  );
   const uBeltHalfW = isWomens
-    ? (uWaistHalfW + ((bodyHipCm / Math.PI) * 1.13 * pxPerCm) / 2) * 0.52
+    ? (uWaistHalfW + uHipHalfW) * 0.52
     : uBustChestHalfW * 0.89;
-  const uHipHalfW = ((bodyHipCm / Math.PI) * 1.14 * pxPerCm) / 2;
-  const uShoulderHalfW = (bodyShoulderCm * pxPerCm) / 2;
+  const uShoulderHalfW = Math.min(
+    62,
+    Math.max(24, (bodyShoulderCm * pxPerCm) / 2)
+  );
   const uNeckHalfW = isWomens ? 12.5 : 14.0;
   const uThighHalfW = uHipHalfW * 0.88;
   const uKneeHalfW = uHipHalfW * 0.72;
@@ -165,43 +197,43 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
     !isShoulderTight && shoulderDropPerSideCm < -0.15;
 
   const isBustChestTight = isWomens
-    ? bustChestEaseCm < 2.0
+    ? bustChestEaseCm < (wDetail ? wDetail.targetBustEaseRangeCm[0] - 1.5 : 2.5)
     : verdict.is_physically_tight_ride_up || bustChestEaseCm < 1.5;
   const isBustChestSnug =
     !isBustChestTight &&
-    (isWomens ? bustChestEaseCm < 5.0 : bustChestEaseCm < 5.5);
+    (isWomens
+      ? bustChestEaseCm < (wDetail ? wDetail.targetBustEaseRangeCm[0] : 5.5)
+      : bustChestEaseCm < verdict.target_ease_range_cm[0]);
 
   const isWaistTight = isWomens
-    ? waistEaseCm < 1.5
+    ? waistEaseCm < (wDetail ? wDetail.targetWaistEaseRangeCm[0] - 2.0 : 2.0)
     : verdict.is_physically_tight_ride_up;
-  const isWaistSnug = !isWaistTight && isWomens && waistEaseCm < 4.0;
+  const isWaistSnug =
+    !isWaistTight &&
+    isWomens &&
+    waistEaseCm < (wDetail ? wDetail.targetWaistEaseRangeCm[0] : 5.0);
 
   const isHipTight = isWomens
     ? activeWomenCut === 'straight_kurti'
-      ? hipEaseCm < 3.0
-      : activeWomenCut === 'aline_kurti'
-      ? hipEaseCm < 2.0
-      : hipEaseCm < 1.5
+      ? hipEaseCm < (wDetail ? wDetail.targetHipEaseRangeCm[0] - 1.5 : 3.5)
+      : false
     : false;
   const isHipSnug =
     !isHipTight &&
     isWomens &&
-    (activeWomenCut === 'straight_kurti'
-      ? hipEaseCm < 5.0
-      : activeWomenCut === 'aline_kurti'
-      ? hipEaseCm < 6.0
-      : hipEaseCm < 3.5);
+    activeWomenCut === 'straight_kurti' &&
+    hipEaseCm < (wDetail ? wDetail.targetHipEaseRangeCm[0] : 6.0);
 
   // Helper to convert body half-width + ease (cm) into crisp visual garment half-width
   const computeGarmentZoneHalfW = (bodyHalfW: number, easeCm: number) => {
     if (easeCm < 0) {
       // Visually hugs closely right at/inside body edge
-      return Math.max(bodyHalfW - 0.8, bodyHalfW + easeCm * 0.25);
+      return Math.min(76, Math.max(bodyHalfW - 0.8, bodyHalfW + easeCm * 0.2));
     }
     if (easeCm < 3.0) {
-      return bodyHalfW + 1.8 + easeCm * 0.55;
+      return Math.min(76, bodyHalfW + 1.6 + easeCm * 0.55);
     }
-    return bodyHalfW + 3.4 + Math.min(26, easeCm * 0.92);
+    return Math.min(78, bodyHalfW + 3.2 + Math.min(24, easeCm * 0.9));
   };
 
   const gBustChestHalfW = computeGarmentZoneHalfW(
@@ -218,9 +250,12 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
 
   const gHipHalfW = isWomens
     ? activeWomenCut === 'aline_kurti'
-      ? Math.max(
-          computeGarmentZoneHalfW(uHipHalfW, hipEaseCm),
-          gWaistHalfW * 1.18
+      ? Math.min(
+          80,
+          Math.max(
+            computeGarmentZoneHalfW(uHipHalfW, hipEaseCm),
+            gWaistHalfW * 1.18
+          )
         )
       : computeGarmentZoneHalfW(uHipHalfW, hipEaseCm)
     : gWaistHalfW * 1.01;
@@ -258,15 +293,18 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
   );
 
   // Hem half-width depends on garment silhouette (A-Line flares outward; Straight Kurti stays vertical; Top/Tee lands near hip/waist)
-  const gHemHalfW = isWomens
-    ? activeWomenCut === 'aline_kurti'
-      ? gHipHalfW * 1.24 + Math.max(0, (gHemY - hipY) * 0.11)
-      : activeWomenCut === 'straight_kurti'
-      ? gHipHalfW * 1.02
-      : gHemY <= waistY + 12
-      ? gWaistHalfW * 1.02
-      : gHipHalfW
-    : gBustChestHalfW * (bustChestEaseCm > 8 ? 1.0 : 0.95);
+  const gHemHalfW = Math.min(
+    86,
+    isWomens
+      ? activeWomenCut === 'aline_kurti'
+        ? gHipHalfW * 1.22 + Math.max(0, (gHemY - hipY) * 0.1)
+        : activeWomenCut === 'straight_kurti'
+        ? gHipHalfW * 1.02
+        : gHemY <= waistY + 12
+        ? gWaistHalfW * 1.02
+        : gHipHalfW
+      : gBustChestHalfW * (bustChestEaseCm > 8 ? 1.0 : 0.95)
+  );
 
   // Side slit top Y-coordinate for Straight Kurtis (starts at hip line)
   const hasSideSlit =
@@ -481,94 +519,196 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
   // ============================================================================
   // 6. SIDE VIEW GEOMETRY (FACING RIGHT: BACK ON LEFT, FRONT ON RIGHT)
   // ============================================================================
-  // Body sagittal depths (half-depths around sideCenterX)
+  // Ellipse-derived Anterior-Posterior (AP) depth math in cm -> SVG px
+  const clampSideX = (x: number) => Math.max(84, Math.min(236, x));
+  const apScalePx = 1.68; // 1 cm AP depth -> 1.68 SVG px in side profile
+
+  const bodyBustDepthCm = isWomens
+    ? bodyChestBustCm / 3.60
+    : bodyChestBustCm / 3.65;
+  const bodyWaistDepthCm = isWomens
+    ? bodyWaistCm / 3.71
+    : bodyWaistCm / 3.75;
+  const bodyHipDepthCm = isWomens
+    ? bodyHipCm / 3.92
+    : bodyHipCm / 3.90;
+
+  const bodyBustDepthPx = bodyBustDepthCm * apScalePx;
+  const bodyWaistDepthPx = bodyWaistDepthCm * apScalePx;
+  const bodyHipDepthPx = bodyHipDepthCm * apScalePx;
+
+  // Asymmetric anatomical projection around spine centerline (sideCenterX = 164)
+  const bustFrontShare = isWomens ? 0.68 : 0.61;
+  const bustBackShare = 1 - bustFrontShare; // 0.32 women's, 0.39 men's
+
+  const waistFrontShare = isWomens ? 0.52 : 0.54;
+  const waistBackShare = 1 - waistFrontShare; // 0.48 women's lumbar curve, 0.46 men's
+
+  const hipFrontShare = isWomens ? 0.38 : 0.43;
+  const hipBackShare = 1 - hipFrontShare; // 0.62 women's seat/glute curve, 0.57 men's
+
   const uNeckBackX = sideCenterX - 9;
   const uNeckFrontX = sideCenterX + 8;
-  const uUpperBackX = sideCenterX - (isWomens ? 17 : 20);
-  const uBackWaistX = sideCenterX - (isWomens ? 12 : 16);
-  const uSeatBackX =
-    sideCenterX - (isWomens ? uHipHalfW * 0.54 : uHipHalfW * 0.45);
-  const uThighBackX = sideCenterX - uHipHalfW * 0.36;
+
+  const uUpperBackX = clampSideX(sideCenterX - bodyBustDepthPx * bustBackShare);
+  const uBackWaistX = clampSideX(sideCenterX - bodyWaistDepthPx * waistBackShare);
+  const uSeatBackX = clampSideX(sideCenterX - bodyHipDepthPx * hipBackShare);
+  const uThighBackX = clampSideX(sideCenterX - bodyHipDepthPx * hipBackShare * 0.68);
   const uKneeBackX = sideCenterX - 12;
   const uCalfBackX = sideCenterX - 13;
 
-  const uBustChestFrontX =
-    sideCenterX +
-    (isWomens ? uBustChestHalfW * 0.58 : uBustChestHalfW * 0.48);
-  const uWaistFrontX =
-    sideCenterX + (isWomens ? uWaistHalfW * 0.42 : uWaistHalfW * 0.45);
-  const uHipFrontX =
-    sideCenterX + (isWomens ? uHipHalfW * 0.44 : uHipHalfW * 0.44);
-  const uThighFrontX = sideCenterX + uHipHalfW * 0.36;
+  const uBustChestFrontX = clampSideX(
+    sideCenterX + bodyBustDepthPx * bustFrontShare
+  );
+  const uWaistFrontX = clampSideX(
+    sideCenterX + bodyWaistDepthPx * waistFrontShare
+  );
+  const uHipFrontX = clampSideX(
+    sideCenterX + bodyHipDepthPx * hipFrontShare
+  );
+  const uThighFrontX = clampSideX(
+    sideCenterX + bodyHipDepthPx * hipFrontShare * 0.78
+  );
   const uKneeFrontX = sideCenterX + 12;
   const uCalfFrontX = sideCenterX + 10;
 
-  // Garment sagittal front & back drape lines
-  const sideFrontBustAllowance =
-    bustChestEaseCm < 0
-      ? 1.0
-      : 2.2 + Math.min(16, Math.max(0, bustChestEaseCm) * 0.58);
-  const sideFrontWaistAllowance = isWomens
-    ? waistEaseCm < 0
-      ? 1.0
-      : 2.5 + Math.min(18, Math.max(0, waistEaseCm) * 0.62)
-    : bustChestEaseCm > 8
-    ? sideFrontBustAllowance + 2.5 // boxy straight front hang from chest apex
-    : 2.5 + Math.max(0, bustChestEaseCm) * 0.45;
-  const sideBackSeatAllowance =
-    (isWomens ? hipEaseCm : bustChestEaseCm) < 0
-      ? 1.0
-      : 2.4 +
-        Math.min(
-          16,
-          Math.max(0, isWomens ? hipEaseCm : bustChestEaseCm) * 0.55
-        );
+  // Garment cloth AP depths scaled directly from (garmentDim / bodyDim)
+  const effectiveBustChestCm = Math.max(40, bodyChestBustCm + bustChestEaseCm);
+  const effectiveWaistCm = Math.max(40, bodyWaistCm + waistEaseCm);
+  const effectiveHipCm = Math.max(40, bodyHipCm + hipEaseCm);
 
-  const gSideBackTopX = uUpperBackX - 2.5;
-  const gSideBackWaistX = isWomens
+  const bustRatio = effectiveBustChestCm / Math.max(40, bodyChestBustCm);
+  const waistRatio = effectiveWaistCm / Math.max(40, bodyWaistCm);
+  const hipRatio = effectiveHipCm / Math.max(40, bodyHipCm);
+
+  const garmentBustDepthPx = bodyBustDepthPx * bustRatio;
+  const garmentWaistDepthPx = bodyWaistDepthPx * waistRatio;
+  const garmentHipDepthPx = bodyHipDepthPx * hipRatio;
+
+  const minBustEaseThreshold = isWomens
+    ? activeWomenCut === 'top'
+      ? 2.0
+      : 4.0
+    : 4.0;
+  const minWaistEaseThreshold = 4.0;
+  const minHipEaseThreshold = isWomens
     ? activeWomenCut === 'aline_kurti'
-      ? uBackWaistX - Math.max(3, sideBackSeatAllowance * 0.65)
-      : uBackWaistX - Math.max(2, sideBackSeatAllowance * 0.5)
-    : uUpperBackX - (bustChestEaseCm > 8 ? 3.5 : 1.5);
-  const gSideBackHipX = uSeatBackX - sideBackSeatAllowance;
-  const gSideBackHemX =
-    isWomens && activeWomenCut === 'aline_kurti'
-      ? gSideBackHipX - 13
-      : isWomens && activeWomenCut === 'straight_kurti'
-      ? gSideBackHipX - 1.5
-      : gSideBackHipX;
+      ? 8.0
+      : 4.0
+    : 4.0;
 
-  const gSideFrontBustX = uBustChestFrontX + sideFrontBustAllowance;
-  const gSideFrontWaistX = isWomens
-    ? uWaistFrontX + sideFrontWaistAllowance
-    : bustChestEaseCm > 8
-    ? gSideFrontBustX + 1.0 // straight boxy hang from chest projection
-    : uWaistFrontX + sideFrontWaistAllowance;
-  const gSideFrontHipX = isWomens
-    ? uHipFrontX + sideBackSeatAllowance * 0.9
-    : gSideFrontWaistX;
-  const gSideFrontHemX =
-    isWomens && activeWomenCut === 'aline_kurti'
-      ? gSideFrontHipX + 13
-      : isWomens && activeWomenCut === 'straight_kurti'
-      ? gSideFrontHipX + 1.5
-      : gSideFrontHipX;
+  const rawFrontBustX =
+    bustChestEaseCm < minBustEaseThreshold
+      ? uBustChestFrontX + (bustChestEaseCm < 0 ? 0.6 : 1.5)
+      : sideCenterX + garmentBustDepthPx * bustFrontShare + 2.5;
+  const rawBackBustX =
+    bustChestEaseCm < minBustEaseThreshold
+      ? uUpperBackX - (bustChestEaseCm < 0 ? 0.6 : 1.4)
+      : sideCenterX - garmentBustDepthPx * bustBackShare - 2.0;
 
+  const rawFrontWaistX =
+    waistEaseCm < minWaistEaseThreshold
+      ? uWaistFrontX + (waistEaseCm < 0 ? 0.6 : 1.5)
+      : sideCenterX + garmentWaistDepthPx * waistFrontShare + 2.4;
+  const rawBackWaistX =
+    waistEaseCm < minWaistEaseThreshold
+      ? uBackWaistX - (waistEaseCm < 0 ? 0.6 : 1.4)
+      : sideCenterX - garmentWaistDepthPx * waistBackShare - 2.0;
+
+  const rawFrontHipX =
+    hipEaseCm < minHipEaseThreshold
+      ? uHipFrontX + (hipEaseCm < 0 ? 0.6 : 1.5)
+      : sideCenterX + garmentHipDepthPx * hipFrontShare + 2.4;
+  const rawBackHipX =
+    hipEaseCm < minHipEaseThreshold
+      ? uSeatBackX - (hipEaseCm < 0 ? 0.6 : 1.5)
+      : sideCenterX - garmentHipDepthPx * hipBackShare - 2.6;
+
+  const gSideFrontBustX = clampSideX(rawFrontBustX);
+  const gSideBackTopX = clampSideX(rawBackBustX);
+
+  // Gravity drape rules by cut:
+  // - Straight Kurti: front cloth falls vertically down from bust apex; back cloth falls vertically from seat apex
+  // - A-Line Kurti: flares outward below waist on both front and back hems
+  // - Fitted Top ('top'): contours closer to waist
+  // - Men's Tee/Shirt: hangs from front chest projection (boxier when chest ease > 8 cm, tapered otherwise)
+  const gSideFrontWaistX = clampSideX(
+    isWomens
+      ? activeWomenCut === 'straight_kurti'
+        ? Math.max(rawFrontWaistX, gSideFrontBustX - 1.5)
+        : activeWomenCut === 'aline_kurti'
+        ? Math.max(rawFrontWaistX, gSideFrontBustX - 1.0)
+        : rawFrontWaistX
+      : bustChestEaseCm > 8
+      ? Math.max(rawFrontWaistX, gSideFrontBustX - 0.8)
+      : rawFrontWaistX
+  );
+
+  const gSideBackWaistX = clampSideX(
+    isWomens
+      ? activeWomenCut === 'aline_kurti'
+        ? Math.min(rawBackWaistX, gSideBackTopX - 1.5)
+        : activeWomenCut === 'straight_kurti'
+        ? Math.min(rawBackWaistX, (gSideBackTopX + rawBackHipX) * 0.5)
+        : rawBackWaistX
+      : bustChestEaseCm > 8
+      ? Math.min(rawBackWaistX, gSideBackTopX - 1.0)
+      : rawBackWaistX
+  );
+
+  const gSideFrontHipX = clampSideX(
+    isWomens
+      ? activeWomenCut === 'straight_kurti'
+        ? Math.max(rawFrontHipX, gSideFrontBustX)
+        : activeWomenCut === 'aline_kurti'
+        ? Math.max(rawFrontHipX + 4, gSideFrontBustX + 3)
+        : rawFrontHipX
+      : Math.max(rawFrontHipX, gSideFrontWaistX)
+  );
+
+  const gSideBackHipX = clampSideX(rawBackHipX);
+
+  const gSideFrontHemX = clampSideX(
+    isWomens
+      ? activeWomenCut === 'aline_kurti'
+        ? gSideFrontHipX + 13
+        : activeWomenCut === 'straight_kurti'
+        ? Math.max(gSideFrontBustX, gSideFrontHipX) + 0.5
+        : gSideFrontHipX
+      : gSideFrontHipX
+  );
+
+  const gSideBackHemX = clampSideX(
+    isWomens
+      ? activeWomenCut === 'aline_kurti'
+        ? gSideBackHipX - 13
+        : activeWomenCut === 'straight_kurti'
+        ? gSideBackHipX - 0.5
+        : gSideBackHipX
+      : gSideBackHipX
+  );
+
+  // Smooth anatomical side garment contour with distinct front bust apex & rear seat drape
   const sideGarmentContourPath = `
     M ${uNeckBackX - 1.5} ${neckY}
     L ${uNeckFrontX + 2} ${neckY + 3}
-    Q ${gSideFrontBustX + 1.5} ${bustChestY} ${gSideFrontWaistX} ${waistY}
+    C ${gSideFrontBustX + 2.5} ${bustChestY - 12}, ${gSideFrontBustX + 3.0} ${bustChestY + 6}, ${gSideFrontWaistX} ${waistY}
     Q ${gSideFrontHipX} ${Math.min(hipY, gHemY)} ${gSideFrontHemX} ${gHemY}
     L ${gSideBackHemX} ${gHemY}
-    Q ${gSideBackHipX} ${Math.min(hipY, gHemY)} ${gSideBackWaistX} ${waistY}
-    Q ${gSideBackTopX} ${bustChestY} ${uNeckBackX - 1.5} ${neckY}
+    Q ${gSideBackHipX - 1.5} ${Math.min(hipY, gHemY)} ${gSideBackWaistX} ${waistY}
+    C ${gSideBackTopX - 1.5} ${bustChestY + 6}, ${gSideBackTopX - 1.0} ${bustChestY - 12}, ${uNeckBackX - 1.5} ${neckY}
     Z
   `;
 
   // ============================================================================
-  // 7. FAR-LEFT MARGIN HORIZONTAL REFERENCE DATUMS (ZERO OVERLAP)
+  // 7. DYNAMIC VIEWBOX FRAMING & FAR-LEFT MARGIN HORIZONTAL REFERENCE DATUMS
   // ============================================================================
-  const datumLines = isWomens
+  const isShortTopOrTee = !isWomens || activeWomenCut === 'top';
+  const dynamicViewBoxHeight = isShortTopOrTee
+    ? Math.max(236, Math.min(252, Math.round(Math.max(hipY + 26, gHemY + 28))))
+    : 364;
+
+  const allDatumLines = isWomens
     ? [
         { id: 'bust', label: 'BUST', y: bustChestY, prominent: false },
         { id: 'waist', label: 'WAIST', y: waistY, prominent: false },
@@ -581,6 +721,10 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
         { id: 'hip', label: 'LOW HIP', y: hipY, prominent: false },
         { id: 'knee', label: 'KNEE', y: kneeY, prominent: false },
       ];
+
+  const datumLines = allDatumLines.filter(
+    (d) => d.y <= dynamicViewBoxHeight - 10
+  );
 
   // Upper-right shoulder callout text
   const shoulderCalloutText = isShoulderTight
@@ -685,6 +829,13 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
           },
         ];
 
+  const isActualBestPick =
+    bestSize !== null &&
+    verdict.size === (bestSize ?? recommendedSize);
+  const isClosestFallbackPick =
+    bestSize === null &&
+    (verdict.is_closest_fallback || verdict.size === recommendedSize);
+
   return (
     <div
       className="w-full h-full bg-transparent px-1.5 py-1 select-none flex flex-col justify-between space-y-2 text-white"
@@ -697,7 +848,11 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
           data-testid="blueprint-active-heading"
         >
           {viewAngle.toUpperCase()} BLUEPRINT · {verdict.size}
-          {verdict.size === recommendedSize ? ' (BEST)' : ''}
+          {isActualBestPick
+            ? ' (BEST)'
+            : isClosestFallbackPick
+            ? ' (CLOSEST)'
+            : ''}
         </span>
 
         <div className="flex flex-wrap items-center gap-2.5 text-[9.5px] font-mono-tabular uppercase tracking-wider text-white/85">
@@ -736,10 +891,11 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
         </div>
       </div>
 
-      {/* Height-Normalized Full-Body Architectural SVG Canvas */}
-      <div className="w-full flex-1 min-h-[320px] sm:min-h-[360px] flex items-center justify-center bg-transparent overflow-hidden">
+      {/* Height-Normalized Architectural SVG Canvas with Dynamic viewBox Framing */}
+      <div className="w-full flex-1 min-h-[300px] sm:min-h-[340px] flex items-center justify-center bg-transparent overflow-hidden">
         <svg
-          viewBox="0 8 360 364"
+          viewBox={`0 8 360 ${dynamicViewBoxHeight}`}
+          data-testid="drape-blueprint-svg"
           className="w-full h-full max-h-[380px]"
           preserveAspectRatio="xMidYMid meet"
           role="img"
@@ -1248,7 +1404,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
           )}
 
           {/* ================================================================= */}
-          {/* VIEW 2: ARCHITECTURAL SIDE PROFILE VIEW                           */}
+          {/* VIEW 2: ARCHITECTURAL SIDE PROFILE VIEW (PARAMETRIC AP DEPTH)     */}
           {/* ================================================================= */}
           {viewAngle === 'side' && (
             <g id="orthographic-side-view">
@@ -1260,26 +1416,27 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                 strokeWidth="1.5"
                 strokeDasharray="3.2 2.4"
               >
-                {/* Rear body profile: Neck -> Upper Back -> Back Waist -> Seat/Hip -> Thigh -> Knee -> Calf */}
+                {/* Rear body profile: Neck -> Upper Back -> Lumbar Waist Curve -> Seat/Glute Curve -> Thigh -> Knee -> Calf */}
                 <path
                   d={`
                     M ${uNeckBackX} ${neckY - 10}
                     L ${uNeckBackX} ${neckY}
-                    Q ${uUpperBackX} ${bustChestY - 10} ${uUpperBackX} ${bustChestY + 4}
-                    Q ${uBackWaistX} ${waistY} ${uSeatBackX} ${hipY}
+                    C ${uUpperBackX - 1.5} ${bustChestY - 10}, ${uUpperBackX - 1.5} ${bustChestY + 6}, ${uBackWaistX} ${waistY}
+                    Q ${uSeatBackX - 2.0} ${(waistY + hipY) * 0.52} ${uSeatBackX} ${hipY}
                     Q ${uThighBackX} ${midThighY} ${uKneeBackX} ${kneeY}
                     L ${uCalfBackX} ${calfY}
                   `}
                 />
 
-                {/* Front body profile: Neck -> Chest/Bust Projection -> Waist Hollow -> Front Hip -> Thigh -> Knee -> Calf */}
+                {/* Front body profile: Neck -> Bust/Chest Apex Projection -> Waist Hollow -> Front Hip -> Thigh -> Knee -> Calf */}
                 <path
                   d={`
                     M ${uNeckFrontX} ${neckY - 10}
                     L ${uNeckFrontX} ${neckY + 2}
-                    Q ${uBustChestFrontX + (isWomens ? 4 : 1)} ${bustChestY} ${uWaistFrontX} ${waistY}
-                    Q ${uHipFrontX} ${hipY} ${uThighFrontX} ${midThighY}
-                    Q ${uKneeFrontX} ${kneeY} ${uCalfFrontX} ${calfY}
+                    C ${uBustChestFrontX + (isWomens ? 3.5 : 1.5)} ${bustChestY - 10}, ${uBustChestFrontX + (isWomens ? 4.0 : 1.5)} ${bustChestY + 6}, ${uWaistFrontX} ${waistY}
+                    Q ${uHipFrontX} ${(waistY + hipY) * 0.52} ${uHipFrontX} ${hipY}
+                    Q ${uThighFrontX} ${midThighY} ${uKneeFrontX} ${kneeY}
+                    L ${uCalfFrontX} ${calfY}
                   `}
                 />
 
@@ -1308,6 +1465,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
               <g id="side-garment-overlay">
                 <path
                   d={sideGarmentContourPath}
+                  data-testid="side-garment-contour-path"
                   fill={mainGarmentFill}
                   stroke={mainGarmentStroke}
                   strokeWidth="2.0"
@@ -1378,10 +1536,10 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                   />
                 )}
 
-                {/* Targeted Tight Zone Highlight Arcs on Side Profile */}
+                {/* Targeted Tight Zone Highlight Arcs on Side Profile (ONLY tight front bust arc or rear hip arc) */}
                 {bustHighlightColor && (
                   <path
-                    d={`M ${uNeckFrontX + 2} ${neckY + 3} Q ${gSideFrontBustX + 1.5} ${bustChestY} ${gSideFrontWaistX} ${waistY}`}
+                    d={`M ${uNeckFrontX + 2} ${neckY + 3} C ${gSideFrontBustX + 2.5} ${bustChestY - 12}, ${gSideFrontBustX + 3.0} ${bustChestY + 6}, ${gSideFrontWaistX} ${waistY}`}
                     fill="none"
                     stroke={bustHighlightColor}
                     strokeWidth="3.2"
@@ -1391,7 +1549,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
 
                 {hipHighlightColor && gHemY > waistY + 15 && (
                   <path
-                    d={`M ${gSideBackWaistX} ${waistY} Q ${gSideBackHipX} ${Math.min(hipY, gHemY)} ${gSideBackHemX} ${Math.min(hipY + 24, gHemY)}`}
+                    d={`M ${gSideBackWaistX} ${waistY} Q ${gSideBackHipX - 1.5} ${Math.min(hipY, gHemY)} ${gSideBackHemX} ${Math.min(hipY + 24, gHemY)}`}
                     fill="none"
                     stroke={hipHighlightColor}
                     strokeWidth="3.2"
@@ -1411,7 +1569,7 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                 />
               </g>
 
-              {/* 2C. SIDE PROFILE ANNOTATIONS (Bust Ease, Seat/Hip Ease, Side-Slit / A-Line Sweep) */}
+              {/* 2C. SIDE PROFILE ANNOTATIONS — STRICTLY ANCHORED IN RIGHT MARGIN (x = 248..354) FOR ZERO LABEL COLLISION */}
               <g id="side-profile-callouts">
                 <circle
                   cx={sideCenterX}
@@ -1424,19 +1582,30 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
 
                 {/* Front Chest/Bust Projection Callout */}
                 <line
-                  x1={gSideFrontBustX + 3}
+                  x1={Math.min(242, gSideFrontBustX + 4)}
                   y1={bustChestY}
-                  x2="352"
+                  x2="248"
                   y2={bustChestY}
                   stroke={bustHighlightColor ?? '#F5C542'}
                   strokeWidth="1.2"
                 />
+                <rect
+                  x="248"
+                  y={bustChestY - 9}
+                  width="106"
+                  height="14"
+                  rx="3"
+                  fill="#0D47A1"
+                  fillOpacity="0.92"
+                  stroke={bustHighlightColor ?? '#F5C542'}
+                  strokeWidth="0.9"
+                />
                 <text
                   x="351"
-                  y={bustChestY - 4}
+                  y={bustChestY + 1}
                   textAnchor="end"
                   fill={bustHighlightColor ?? '#F5C542'}
-                  fontSize="9.5"
+                  fontSize="9.0"
                   fontWeight="700"
                   fontFamily="ui-monospace, SFMono-Regular, monospace"
                 >
@@ -1444,57 +1613,80 @@ export const DrapeBlueprint: React.FC<DrapeBlueprintProps> = ({
                   {formatMeasure(bustChestEaseCm, unit, { signed: true })}
                 </text>
 
-                {/* Side-Slit or Hip/Seat Callout positioned cleanly outside front hip edge */}
+                {/* Side-Slit or Hip/Seat Callout positioned strictly in right margin (x = 248..354) */}
                 {hasSideSlit ? (
                   <g>
                     <line
-                      x1={gSideFrontHipX + 3}
+                      x1={Math.min(242, gSideFrontHipX + 4)}
                       y1={slitTopY}
-                      x2="352"
+                      x2="248"
                       y2={slitTopY}
                       stroke={hipHighlightColor ?? '#F5C542'}
                       strokeWidth="1.2"
                     />
+                    <rect
+                      x="248"
+                      y={slitTopY - 9}
+                      width="106"
+                      height="14"
+                      rx="3"
+                      fill="#0D47A1"
+                      fillOpacity="0.92"
+                      stroke={hipHighlightColor ?? '#F5C542'}
+                      strokeWidth="0.9"
+                    />
                     <text
                       x="351"
-                      y={slitTopY - 4}
+                      y={slitTopY + 1}
                       textAnchor="end"
                       fill={hipHighlightColor ?? '#F5C542'}
-                      fontSize="9.5"
+                      fontSize="9.0"
                       fontWeight="700"
                       fontFamily="ui-monospace, SFMono-Regular, monospace"
                     >
                       {isHipTight
                         ? `SLIT PULLS (${formatMeasure(hipEaseCm, unit, { signed: true })})`
-                        : `SIDE SLIT (${formatMeasure(hipEaseCm, unit, { signed: true })} HIP)`}
+                        : `SIDE SLIT (${formatMeasure(hipEaseCm, unit, { signed: true })})`}
                     </text>
                   </g>
                 ) : (
-                  isWomens && (
-                    <g>
-                      <line
-                        x1={gSideFrontHemX + 3}
-                        y1={Math.min(hipY, gHemY)}
-                        x2="352"
-                        y2={Math.min(hipY, gHemY)}
-                        stroke={hipHighlightColor ?? '#F5C542'}
-                        strokeWidth="1.2"
-                      />
-                      <text
-                        x="351"
-                        y={Math.min(hipY, gHemY) - 4}
-                        textAnchor="end"
-                        fill={hipHighlightColor ?? '#F5C542'}
-                        fontSize="9.5"
-                        fontWeight="700"
-                        fontFamily="ui-monospace, SFMono-Regular, monospace"
-                      >
-                        {activeWomenCut === 'aline_kurti'
-                          ? `A-LINE SWEEP (${formatMeasure(hipEaseCm, unit, { signed: true })})`
-                          : `HIP EASE ${formatMeasure(hipEaseCm, unit, { signed: true })}`}
-                      </text>
-                    </g>
-                  )
+                  <g>
+                    <line
+                      x1={Math.min(
+                        242,
+                        Math.max(gSideFrontHipX, gSideFrontHemX) + 4
+                      )}
+                      y1={Math.min(hipY, gHemY)}
+                      x2="248"
+                      y2={Math.min(hipY, gHemY)}
+                      stroke={hipHighlightColor ?? '#F5C542'}
+                      strokeWidth="1.2"
+                    />
+                    <rect
+                      x="248"
+                      y={Math.min(hipY, gHemY) - 9}
+                      width="106"
+                      height="14"
+                      rx="3"
+                      fill="#0D47A1"
+                      fillOpacity="0.92"
+                      stroke={hipHighlightColor ?? '#F5C542'}
+                      strokeWidth="0.9"
+                    />
+                    <text
+                      x="351"
+                      y={Math.min(hipY, gHemY) + 1}
+                      textAnchor="end"
+                      fill={hipHighlightColor ?? '#F5C542'}
+                      fontSize="9.0"
+                      fontWeight="700"
+                      fontFamily="ui-monospace, SFMono-Regular, monospace"
+                    >
+                      {isWomens && activeWomenCut === 'aline_kurti'
+                        ? `A-LINE SWEEP (${formatMeasure(hipEaseCm, unit, { signed: true })})`
+                        : `HIP CLEARANCE ${formatMeasure(hipEaseCm, unit, { signed: true })}`}
+                    </text>
+                  </g>
                 )}
               </g>
             </g>

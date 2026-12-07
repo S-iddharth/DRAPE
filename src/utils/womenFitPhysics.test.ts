@@ -109,3 +109,82 @@ test('Height-anchored hem landing classifies Kurtis and Tops accurately', () => 
   assert.equal(classifyWomenTopHemLanding(58 / 162), 'Mid-Hip');
   assert.equal(classifyWomenTopHemLanding(46 / 162), 'Cropped');
 });
+
+test('Out-of-range bust/hip returns bestSize = null, NO SIZE FITS THIS CHART, and labels all pills Too Tight', () => {
+  const plusProfile: WomenBodyProfile = {
+    heightCm: 165,
+    bustCm: 152, // Larger than XXL (114 cm)
+    waistCm: 132,
+    hipCm: 158,
+    shoulderCm: 48,
+    tier: 'tier1',
+  };
+
+  const result = analyzeWomenGarmentFit(
+    SAMPLE_PRESETS.straight_kurti,
+    plusProfile,
+    'straight_kurti',
+    'regular',
+    'standard'
+  );
+
+  // Must NOT falsely crown XS as Best Pick
+  assert.equal(result.bestSize, null);
+  const activeVerdict = result.verdicts_by_size[result.recommended_size];
+  assert.equal(activeVerdict.verdict_headline, 'NO SIZE FITS THIS CHART');
+  assert.equal(activeVerdict.women_hero_heading, 'NO SIZE FITS THIS CHART');
+  assert.equal(activeVerdict.qualitative_tier_badge, 'OUT OF RANGE');
+  assert.match(activeVerdict.women_stylist_note!, /Even XXL is .* too tight/i);
+
+  // Closest physical size must be XXL marked as Closest (Still Too Tight)
+  assert.equal(result.recommended_size, 'XXL');
+  assert.equal(result.verdicts_by_size.XXL.is_closest_fallback, true);
+  assert.equal(
+    result.verdicts_by_size.XXL.closest_fallback_label,
+    'Closest (Still Too Tight)'
+  );
+
+  // Every single size pill must be strictly physics-labeled Too Tight (never Too Huge)
+  for (const size of ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const) {
+    assert.equal(
+      result.verdicts_by_size[size].size_status_tag,
+      'Too Tight',
+      `Expected ${size} to be Too Tight, got ${result.verdicts_by_size[size].size_status_tag}`
+    );
+  }
+});
+
+test('Extreme small frame returns bestSize = null, NO SIZE FITS THIS CHART, and Closest (Still Too Loose) on XS', () => {
+  const tinyProfile: WomenBodyProfile = {
+    heightCm: 150,
+    bustCm: 56, // XS bust is 89 cm -> +33 cm ease (>20.5 cm extreme oversize veto)
+    waistCm: 55,
+    hipCm: 58,
+    shoulderCm: 32,
+    tier: 'tier1',
+  };
+
+  const result = analyzeWomenGarmentFit(
+    SAMPLE_PRESETS.straight_kurti,
+    tinyProfile,
+    'straight_kurti',
+    'regular',
+    'standard'
+  );
+
+  assert.equal(result.bestSize, null);
+  const activeVerdict = result.verdicts_by_size[result.recommended_size];
+  assert.equal(activeVerdict.verdict_headline, 'NO SIZE FITS THIS CHART');
+  assert.equal(activeVerdict.women_hero_heading, 'NO SIZE FITS THIS CHART');
+  assert.equal(activeVerdict.qualitative_tier_badge, 'OUT OF RANGE');
+  assert.equal(result.recommended_size, 'XS');
+  assert.equal(
+    result.verdicts_by_size.XS.closest_fallback_label,
+    'Closest (Still Too Loose)'
+  );
+  for (const size of ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const) {
+    assert.equal(result.verdicts_by_size[size].size_status_tag, 'Too Huge');
+  }
+});
+
+
